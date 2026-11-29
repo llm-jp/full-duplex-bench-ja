@@ -568,13 +568,19 @@ Notes:
   value that is not a number (a string or a boolean) stop with an error. Events whose value is NaN or infinite
   are left out and counted. Warnings are given for acquisitions with the same value on every clip (one result
   given under two names?), systems with the same value on every clip in every acquisition (the same responses
-  scored under two names?), and events that share system, clip and event index within one acquisition (a
-  result written twice?).
+  scored under two names?), events that share system, clip and event index within one acquisition (a
+  result written twice?), and acquisitions scored under different conditions (fdbja version, event
+  boundaries, how system activity is detected, ASR backend and so on; score them again with one version and
+  one config). The scoring conditions shared by the acquisitions are kept under `scoring` in
+  `compare_runs.json`, and the fdbja version that ran `compare-runs` under `toolkit_version`.
 - The statement is decided on the interval before rounding. Numbers in `compare_runs.json` have six significant
   digits. The tables show three decimals, and three significant digits for values below 0.01.
 - Where the sampling seed can be set, change it per acquisition. Reusing one seed understates the variation.
 - The interval describes the clips of this evaluation set and acquisitions under these conditions. It does not
   cover another corpus or how an API behaves on another day.
+
+The items to state when the results go into a paper or a report are listed in
+[docs/reporting.en.md](https://github.com/llm-jp/full-duplex-bench-ja/blob/main/docs/reporting.en.md).
 
 ## What is evaluated
 

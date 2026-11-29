@@ -594,6 +594,33 @@ def test_statement_is_decided_before_rounding():
     assert rp._r(float("nan")) is None and rp._r(None) is None
 
 
+def test_scoring_conditions_are_recorded_and_differences_reported():
+    from fdbja import __version__
+
+    res = _results({"a": 0.3, "b": 0.5}, n_runs=3, n_clips=40)
+    for r in res:
+        r.update({"toolkit_version": "0.2.0", "boundaries": "audio", "asr": "x"})
+    rep = rp.compare_runs(res, 0.1, n_boot=200, n_perm=0)
+    assert rep["toolkit_version"] == __version__
+    assert rep["scoring"] == {"shared": {"toolkit_version": "0.2.0", "boundaries": "audio",
+                                         "asr": "x"}, "differing": []}
+    assert not any("scored" in w for w in rep["warnings"])
+    res[2]["boundaries"] = "transcript"
+    rep = rp.compare_runs(res, 0.1, n_boot=200, n_perm=0)
+    assert rep["scoring"]["differing"] == ["boundaries"]
+    assert "boundaries" not in rep["scoring"]["shared"]
+    assert any("not scored under the same conditions (boundaries)" in w for w in rep["warnings"])
+
+
+def test_cli_version(capsys):
+    from fdbja import __version__
+
+    with pytest.raises(SystemExit) as e:
+        main(["--version"])
+    assert e.value.code == 0
+    assert capsys.readouterr().out.strip() == f"fdbja {__version__}"
+
+
 def test_one_clip_is_refused():
     with pytest.raises(ValueError, match="1 clip.*at least 2"):
         rp.compare_runs(_results({"a": 0.3, "b": 0.8}, n_runs=3, n_clips=1), margin=0.1)

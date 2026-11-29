@@ -43,12 +43,14 @@ from __future__ import annotations
 import argparse
 import sys
 
+from fdbja import __version__
 from fdbja.config import Config
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="fdbja",
                                      description="Full-Duplex-Bench-JA toolkit")
+    parser.add_argument("--version", action="version", version=f"fdbja {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("reconstruct",

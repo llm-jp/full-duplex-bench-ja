@@ -77,6 +77,25 @@ NOTE = ("mean over acquisitions of the event mean; the interval is the wider of 
 Interval = Tuple[float, float]
 
 
+#: scoring conditions of ``results.json`` that the acquisitions have to share
+SCORING_KEYS = ("toolkit_version", "boundaries", "system_activity", "smooth_tt_roles",
+                "asr", "asr_by_model", "vap_checkpoint", "pause_response_settings")
+
+
+def scoring_conditions(results: Sequence[Dict[str, Any]]) -> Tuple[Dict[str, Any], List[str]]:
+    """The scoring conditions that every acquisition was scored under, and the
+    names of those that differ between acquisitions."""
+    shared: Dict[str, Any] = {}
+    differing: List[str] = []
+    for key in SCORING_KEYS:
+        values = [r.get(key) for r in results]
+        if any(v != values[0] for v in values[1:]):
+            differing.append(key)
+        elif values[0] is not None:
+            shared[key] = values[0]
+    return shared, differing
+
+
 def _r(x: Optional[float]) -> Optional[float]:
     """Six significant digits for the output; ``None`` for a missing or
     non-finite number. Nothing is decided on a rounded number."""
@@ -456,6 +475,12 @@ def compare_runs(results: Sequence[Dict[str, Any]], margin: float, task: str = D
     z = {m: _linearized(*tables[m]) for m in names}
 
     warnings: List[str] = []
+    scored, scored_differently = scoring_conditions(results)
+    if scored_differently:
+        warnings.append("the acquisitions were not scored under the same conditions ("
+                        + ", ".join(scored_differently) + "): what differs between them is "
+                        "then not only the acquisition; score every acquisition with the "
+                        "same version and the same config")
     if k == 1:
         warnings.append("one acquisition: the intervals cover the choice of clips only; "
                         "the variation between acquisitions is not in them")
@@ -547,8 +572,11 @@ def compare_runs(results: Sequence[Dict[str, Any]], margin: float, task: str = D
             entry["projection"] = projected_half_widths(zd, alpha_pair, project)
         differences.append(entry)
 
+    from fdbja import __version__
+
     return {
-        "task": task, "value": value, "note": NOTE,
+        "task": task, "value": value, "note": NOTE, "toolkit_version": __version__,
+        "scoring": {"shared": scored, "differing": scored_differently},
         "n_acquisitions": k, "n_clips": c, "common_clips": bool(common_clips),
         "acquisitions": list(labels) if labels else [str(i + 1) for i in range(k)],
         "settings": {"margin": margin, "level": level, "pair_level": round(1 - alpha_pair, 6),
