@@ -526,7 +526,9 @@ Two intervals are computed and the wider one is reported (`interval_from` says w
    settings was 94.7 % (95 %) and 98.8 % (99.17 %), from 4,000 tables per setting; those settings run again with
    40,000 tables gave 95.1 % and 99.3 %. The price is a wider interval. The half-width relative to the
    one-quantile rule, at the 99.17 % level, is 1.00 to 1.07 with 12 acquisitions, 1.01 to 1.11 with 8, 1.03 to
-   1.29 with 5, 1.07 to 2.25 with 3, and 1.16 to 12.8 with 2. Settings and results:
+   1.29 with 5, 1.07 to 2.25 with 3, and 1.16 to 12.8 with 2. The 120 settings use normal values. On 30
+   settings whose clip values are the sum of two 0/1 outcomes (the form of no reaction + barge-in), the lowest
+   coverage with a quantile per part was 95.1 % (95 %) and 99.2 % (99.17 %). Settings and results:
    `docs/design/compare_runs_coverage.py` and `docs/design/compare_runs_coverage.txt`.
 
 Resampling acquisitions and clips independently in one bootstrap is not used: it is known to overestimate the
