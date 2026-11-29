@@ -10,34 +10,39 @@ fdbja で測った値を論文・報告・モデルカードに載せるとき�
 
 | 項目 | 書く内容 | どこで分かるか |
 |-----|---------|--------------|
-| ツール | fdbja のバージョン(リリース前のコードならコミット) | `uv run fdbja --version`、`results.json` と `compare_runs.json` の `toolkit_version` |
+| ツール | 採点に使った fdbja のバージョン(リリース前のコードならコミット) | `uv run fdbja --version`、`results.json` の `toolkit_version`。`compare_runs.json` では `scoring.shared.toolkit_version`(最上位の `toolkit_version` は `compare-runs` を実行したバージョン) |
 | 評価セット | コーパス、課題(Pause / Smooth TT)、クリップの数と事象の数、事象の境界の決め方(`detection.boundaries`) | config、`results.json` の `boundaries` |
-| システム | モデルの ID(API ならモデル名、重みならリビジョン)、指示文やシステムプロンプトを与えたか、発話区間の検出の設定を既定から変えたか | config、`events.json` の `client.session` |
+| システム | モデルの ID(API ならモデル名、重みならリビジョン)、指示文やシステムプロンプトを与えたか、サーバ側の発話区間の検出の設定を既定から変えたか | config、`events.json` の `client.session` |
 | 取得 | 取得した日、取得の回数、seed の扱い(固定できるシステムでは取得ごとに変えたか)、失敗したクリップの数 | `check-responses` の出力 |
 | 時間軸 | `timeline` のルール(`playout` / `legacy` など)。ルールが違う値どうしは並べない | config、`check-responses` |
 | 書き起こし | TOR を報告するなら、ASR のバックエンドとモデル、発話区間の決め方(`detection.system_activity`)。無反応と割り込みの指標は書き起こしを使わない | config、`results.json` の `asr` と `system_activity` |
 | 指標 | 順位に使う指標と、参考として示す指標の区別 | 「[何を評価するか](../README.md#何を評価するか)」 |
-| 区間 | 作り方(`interval_from`)、水準、同時に見た組の数と補正、bootstrap の回数と seed | `compare_runs.json` の `settings`(採点の条件は `scoring`) |
-| 判定 | `--margin` の値と、それを結果を見る前に決めたこと。取得の回数を先に決めたこと | 自分で記録する |
+| 区間 | 作り方(`interval_from`)、水準、同時に見た組の数と補正、bootstrap の回数と seed | `compare_runs.json` の `systems.<名前>.interval_from` と `differences[].interval_from`(作り方)、`settings`(水準、補正、bootstrap)。採点の条件は `scoring` |
+| 判定 | `--margin` の値と、それを結果を見る前に決めたこと。取得の回数を先に決めたこと | 値は `compare_runs.json` の `settings.margin`。決めた時期は自分で記録する |
 
 商用 API は同じモデル名のまま振る舞いが変わることがあります。取得した日は必ず書いてください。
+
+`compare_runs.json` の `scoring.differing` が空でも、config を見比べる代わりにはなりません。
+発話区間の検出のしきい値や `timeline` のルールは `results.json` に残りません。リリース前のコードは、コミットが違ってもバージョンの表記が同じです。
+取得ごとの config とコミットは、自分で記録してください。
 
 ## 2. 取得の回数と言えること
 
 | 取得の回数 | 言えること | 言えないこと |
 |----------|----------|------------|
-| 1 回 | その 1 回の取得での値と、クリップの選び方による区間 | システムどうしの順位(取り直すと入れ替わることがある) |
-| 2〜3 回 | 取得の間の違いの大きさの目安、必要な回数の見込み | 「差あり」「同等」の判定(区間がとても広い) |
+| 1 回 | その 1 回の取得での値と、クリップの選び方による区間。判定は出るが、その 1 回の取得についてのもの | システムどうしの順位(取り直すと入れ替わることがある) |
+| 2〜3 回 | 取得の間の違いの大きさの目安、必要な回数の見込み。判定は出るが、区間がとても広く、大きな差だけが `different` になる | `undetermined` を「差が無い」と読むこと。`equivalent` はほとんど出ない |
 | 5 回以上(回数は先に決める) | `compare-runs` の判定(`different` / `equivalent` / `undetermined`) | 評価セットの外(別のコーパス、別の日の API)への一般化 |
 
 回数を決めるための試しの取得は、判定に使う取得に入れません。
 
 ## 3. 判定の書き方
 
+- 取得が 1 回のとき: 判定は出ますが、区間が表すのはクリップの選び方だけです(`interval_from` が `clip`、注意が表示されます)。「この 1 回の取得では」と限定して書き、システムどうしの差や順位としては書きません。
 - `different`: 「差がある」と書けます。差の大きさと区間を添えます。区間が `--margin` の中に収まっているときは、「差はあるが、同じとみなす大きさの中にある」と書きます。
 - `equivalent`: 「`--margin` の範囲で同等」と書けます。`--margin` の値を必ず添えます。
 - `undetermined`: 「この取得の回数とクリップの数では判定できない」と書きます。「差が無い」「同程度」とは書きません。
-- `-`(判定を出さない): 取得によって事象の数がそろっていません。そのシステムを含む組は比べず、理由を書きます。
+- `-`(判定を出さない。`compare_runs.json` では `null`): 取得によって事象の数がそろっていません。そのシステムを含む組は比べず、理由を書きます。
 - 順位は、`different` と判定された組についてだけ上下を付けます。それ以外の組は同じ順位の中に並べるか、順位を付けません。
 
 ## 4. 書き方の例
