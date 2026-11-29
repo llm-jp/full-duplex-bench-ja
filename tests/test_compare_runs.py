@@ -286,3 +286,33 @@ def test_on_the_results_of_the_dummy_pipeline(tmp_path):
     assert r["systems"]["silence_baseline"]["interval"] == [0.0, 0.0]
     if "pause_response" in json.load(open(paths[0], encoding="utf-8"))["events"][0]:
         assert rp.run(paths, 0.1, n_boot=200, n_perm=0)["n_acquisitions"] == 2
+
+
+def test_projection_matches_the_interval_at_the_current_number_and_shrinks():
+    rng = np.random.default_rng(1)
+    k, c = 4, 80
+    z = rng.normal(0, 0.05, (k, 1)) + rng.normal(0, 0.3, (1, c)) + rng.normal(0, 0.5, (k, c))
+    lo, hi = rp._components_interval(0.0, z, 0.05)
+    pr = rp.projected_half_widths(z, 0.05, [2, 4, 8, 16, 1000])
+    hw = pr["half_width"]
+    assert hw["4"] == pytest.approx((hi - lo) / 2, abs=2e-4)     # same formula at K = 4
+    assert hw["2"] > hw["4"] > hw["8"] > hw["16"] > hw["1000"] >= pr["limit"] > 0
+    assert hw["1000"] == pytest.approx(pr["limit"], abs=0.01)
+    # no clip component: nothing is left for many acquisitions
+    flat = rng.normal(0, 0.5, (k, c))
+    flat -= flat.mean(axis=0, keepdims=True)
+    assert rp.projected_half_widths(flat, 0.05, [8])["limit"] == 0.0
+    assert rp.projected_half_widths(z, 0.05, [1, 3])["half_width"].keys() == {"3"}
+
+
+def test_projection_is_reported_for_pairs_and_can_be_skipped():
+    res = _results({"a": 0.4, "b": 0.5}, n_runs=3, n_clips=90, seed=9)
+    d = rp.compare_runs(res, margin=0.1, n_boot=500, n_perm=0)["differences"][0]
+    assert list(d["projection"]["half_width"]) == ["3", "5", "8", "12", "20"]
+    comp = d["intervals"]["acquisition_and_clip"]
+    assert d["projection"]["half_width"]["3"] == pytest.approx((comp[1] - comp[0]) / 2, abs=2e-4)
+    assert "limit" in rp.format_report(rp.compare_runs(res, margin=0.1, n_boot=500, n_perm=0))
+    off = rp.compare_runs(res, margin=0.1, n_boot=500, n_perm=0, project=())
+    assert "projection" not in off["differences"][0]
+    one = rp.compare_runs(res[:1], margin=0.1, n_boot=500)
+    assert "projection" not in one["differences"][0]

@@ -54,6 +54,7 @@ from fdbja.summary import stream_seed
 DIFFERENT, EQUIVALENT, UNDETERMINED = "different", "equivalent", "undetermined"
 DEFAULT_TASK, DEFAULT_VALUE = "pause", "pause_response"
 FEW_CLIPS = 30
+PROJECT = (3, 5, 8, 12, 20)     # numbers of acquisitions for the projected half-widths
 NOTE = ("mean over acquisitions of the event mean; the interval is the wider of the clip "
         "bootstrap and the acquisition x clip variance components; pair intervals hold "
         "for all pairs at once")
@@ -218,6 +219,35 @@ def variance_components(z: np.ndarray) -> Dict[str, Any]:
     return out
 
 
+def projected_half_widths(z: np.ndarray, alpha: float, acquisitions: Sequence[int],
+                          ) -> Dict[str, Any]:
+    """Half-width of the variance-components interval if the same clips were
+    acquired ``k`` times, from the components estimated on ``z``, and its limit
+    for many acquisitions (what the choice of clips alone leaves). A plan for
+    the next experiment, not a result: with few acquisitions the components
+    themselves are uncertain."""
+    c = z.shape[1]
+    vc = variance_components(z)
+    v_run, v_clip, v_res = (vc["acquisition_sd"] ** 2, vc["clip_sd"] ** 2,
+                            vc["residual_sd"] ** 2)
+
+    def half(k: int) -> float:
+        ms = [(c * v_run + v_res, k - 1), (k * v_clip + v_res, c - 1),
+              (v_res, (k - 1) * (c - 1))]
+        if v_run > 0 and v_clip > 0:
+            v, den = ms[0][0] + ms[1][0] - ms[2][0], sum(m * m / d for m, d in ms)
+        else:
+            m, d = ms[0] if v_run > 0 else ms[1] if v_clip > 0 else ms[2]
+            v, den = m, m * m / d
+        if v <= 0:
+            return 0.0
+        return t_quantile(v * v / den, 1 - alpha / 2) * math.sqrt(v / (k * c))
+
+    limit = t_quantile(c - 1, 1 - alpha / 2) * math.sqrt(v_clip / c) if v_clip > 0 else 0.0
+    return {"half_width": {str(k): _r(half(k)) for k in acquisitions if k >= 2},
+            "limit": _r(limit)}
+
+
 def _components_interval(point: float, z: Optional[np.ndarray], alpha: float,
                          ) -> Optional[List[float]]:
     if z is None:
@@ -287,7 +317,8 @@ def compare_runs(results: Sequence[Dict[str, Any]], margin: float, task: str = D
                  value: str = DEFAULT_VALUE, models: Optional[Sequence[str]] = None,
                  level: float = 0.95, n_boot: int = 10000,
                  n_perm: int = 10000, seed: int = 0, correction: str = "bonferroni",
-                 labels: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+                 labels: Optional[Sequence[str]] = None,
+                 project: Sequence[int] = PROJECT) -> Dict[str, Any]:
     """Values, pairwise differences and the three-way statement over the
     acquisitions ``results`` (the parsed ``results.json`` of each). ``margin`` is
     the largest difference treated as none, in the unit of ``value``."""
@@ -357,9 +388,12 @@ def compare_runs(results: Sequence[Dict[str, Any]], margin: float, task: str = D
         zd = z[a] - z[b] if z[a] is not None and z[b] is not None else None
         comp_iv = _components_interval(point, zd, alpha_pair)
         final, which = _wider(clip_iv, comp_iv)
-        differences.append({"a": a, "b": b, "difference": _r(point), "interval": final,
-                            "interval_from": which, "statement": judge(final, margin),
-                            "intervals": {"clip": clip_iv, "acquisition_and_clip": comp_iv}})
+        entry = {"a": a, "b": b, "difference": _r(point), "interval": final,
+                 "interval_from": which, "statement": judge(final, margin),
+                 "intervals": {"clip": clip_iv, "acquisition_and_clip": comp_iv}}
+        if zd is not None and project:
+            entry["projection"] = projected_half_widths(zd, alpha_pair, project)
+        differences.append(entry)
 
     return {
         "task": task, "value": value, "note": NOTE,
@@ -412,6 +446,21 @@ def format_report(r: Dict[str, Any]) -> str:
                          f"{d['statement'] or '-'} |")
     lines += ["", "`different`: the interval excludes 0. `equivalent`: the interval lies inside "
               "the margin. `undetermined`: neither; not evidence of no difference.", ""]
+    proj = [d for d in r["differences"] if d.get("projection", {}).get("half_width")]
+    if proj:
+        ks = list(proj[0]["projection"]["half_width"])
+        lines += ["Half-width of the interval of each difference if the same clips were acquired "
+                  "that many times (from the variance components of these acquisitions; a plan, "
+                  "not a result). `limit`: what the choice of clips alone leaves; below it, "
+                  "more clips are needed, not more acquisitions.", "",
+                  "| a − b | now | " + " | ".join(ks) + " | limit |",
+                  "|---|---|" + "---|" * (len(ks) + 1)]
+        for d in proj:
+            now = (d["interval"][1] - d["interval"][0]) / 2
+            lines.append(f"| {d['a']} − {d['b']} | ±{now:.3f} | "
+                         + " | ".join(f"±{v:.3f}" for v in d["projection"]["half_width"].values())
+                         + f" | ±{d['projection']['limit']:.3f} |")
+        lines.append("")
     return "\n".join(lines)
 
 
