@@ -33,7 +33,7 @@ which acquisition was drawn.
 The reported interval is the wider of the two. With one acquisition only (1)
 is available and the output says so. Resampling acquisitions and clips
 independently in one bootstrap is not used: it overstates the residual
-component about threefold (Owen 2007, "The pigeonhole bootstrap").
+component by a factor of 3 (Owen 2007, "The pigeonhole bootstrap").
 
 ``margin`` is a choice of the user, not a property of the data: decide it
 before looking at the results.

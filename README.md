@@ -527,7 +527,7 @@ uv run fdbja compare-runs run1/results.json run2/results.json run3/results.json 
    (0 を下回った成分は 0 とする)。区間は t 分布で、自由度は Satterthwaite の近似です。取得が 2 回以上あり、どの取得にも同じ事象があるときに使えます。
 
 報告する区間は、2 つのうち広いほうです(`interval_from` にどちらかを書きます)。取得とクリップを 1 つの bootstrap で独立に引き直す方法は使いません。
-残差の成分を約 3 倍に見積もることが知られているためです(Owen, 2007)。
+残差の成分を 3 倍に見積もることが示されているためです(A. B. Owen, "The pigeonhole bootstrap", Annals of Applied Statistics 1(2), 386–411, 2007)。
 
 使うときの注意:
 

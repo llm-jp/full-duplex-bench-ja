@@ -477,6 +477,64 @@ count). It covers reactions inside pauses only, not backchannels while the other
 `score-offline` stores the two character counts per Pause event (`reaction_chars`, `reaction_residual_chars`),
 not the transcript text.
 
+### Comparing systems over repeated acquisitions (`fdbja compare-runs`)
+
+A system that samples its output answers the same clip differently each time, so one acquisition does not tell
+whether a difference between two systems would survive a second one. `compare-runs` takes the `results.json` of
+several acquisitions of the same clips (each scored with `score-offline`) and reports the value of each system and
+the difference of every pair with an interval that covers both the choice of clips and the acquisition.
+
+```bash
+uv run fdbja compare-runs run1/results.json run2/results.json run3/results.json \
+    --margin 0.1 --out results/compare
+```
+
+The default compares the Pause ranking metric (no-reaction + barge-in; `--task pause --value pause_response`).
+`--value` takes any per-event key of `results.json` that is compared by its mean (for example
+`--task smooth_tt --value TO`); it does not apply to the median latency. The output is a table on standard output
+and `compare_runs.json` / `compare_runs.md` under `--out`.
+
+| Output | Content |
+|---|---|
+| Value of each system | Mean over acquisitions of the per-acquisition event mean, with the per-acquisition values and an interval |
+| Difference of each pair | Difference and interval, widened so that all pairs hold at once (Bonferroni; 99.17 % per pair for six pairs) |
+| Statement | `different`: the interval excludes 0. `equivalent`: the interval lies inside ±`--margin`. `undetermined`: neither |
+| Acquisition effect | SD of the per-acquisition values, the SD when the acquisition labels are shuffled within each clip, and its p-value |
+| Projection | Half-width of each difference if the clips were acquired 3 / 5 / 8 / 12 / 20 times (`--project`), and the width that remains however many acquisitions are added (`limit`) |
+
+Two intervals are computed and the wider one is reported (`interval_from` says which):
+
+1. **Clips** (`clip`): a percentile bootstrap over clips. All events of a clip are drawn together and the same
+   clips are drawn for every system and acquisition, so the comparison is paired by clip. The acquisitions at hand
+   are treated as fixed.
+2. **Acquisitions and clips** (`acquisition_and_clip`): acquisitions and clips as crossed random effects. The
+   variance of the mean comes from the mean squares of the acquisition x clip table (components below 0 are set to
+   0), with a t interval and Satterthwaite degrees of freedom. Needs two or more acquisitions with the same events.
+
+Resampling acquisitions and clips independently in one bootstrap is not used: it is known to overestimate the
+residual component by a factor of 3 (A. B. Owen, "The pigeonhole bootstrap", Annals of Applied Statistics 1(2),
+386–411, 2007).
+
+Notes:
+
+- **Choose `--margin` before looking at the results.** It is the size of a difference you regard as the same,
+  in the unit of the metric (no-reaction + barge-in ranges over 0-2). It does not come from the data.
+- **`undetermined` is not "no difference".** It means that the acquisitions or clips are too few to say either.
+- **Fix the number of acquisitions in advance.** Adding acquisitions while watching the result breaks the level of
+  the interval. To choose the number, run `compare-runs` on two or three pilot acquisitions and read the
+  projection: the number at which the projected half-width falls below `--margin` is a guide. A pair whose `limit`
+  exceeds `--margin` needs more clips, not more acquisitions. Use the pilot only for planning and judge on newly
+  acquired runs. The projection rests on components estimated from the pilot; it is a plan, not a result.
+- With one acquisition only the clip bootstrap is reported, with a warning that the acquisition is not in the
+  interval. With two or three, the acquisition component has few degrees of freedom and the interval is wide for
+  systems that vary between acquisitions.
+- A system whose events differ between acquisitions (failed clips, for example) falls back to the clip bootstrap
+  with a warning. Run `check-responses` first.
+- Every acquisition must contain all compared systems, on the same clips.
+- Where the sampling seed can be set, change it per acquisition. Reusing one seed understates the variation.
+- The interval describes the clips of this evaluation set and acquisitions under these conditions. It does not
+  cover another corpus or how an API behaves on another day.
+
 ## What is evaluated
 
 | Task | Event | Desired behaviour |
