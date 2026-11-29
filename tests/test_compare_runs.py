@@ -514,6 +514,9 @@ def test_on_the_results_of_the_dummy_pipeline(tmp_path):
     optional = {"vapd_boundary_settings", "alpha_calibration"}   # only when switched on
     assert set(rp.SCORING_KEYS) - optional <= written, set(rp.SCORING_KEYS) - written
     assert r["scoring"]["differing"] == [] and "boundaries" in r["scoring"]["shared"]
+    # the per-system backends are looked up under the names of the compared systems
+    assert set(r["scoring"]["shared"]["asr_by_model"]) == {
+        "smooth_tt/always_talk_baseline", "smooth_tt/silence_baseline"}
     assert rp.run(paths, 0.1, n_boot=200, n_perm=0)["n_acquisitions"] == 2
 
 
