@@ -220,6 +220,8 @@ def main(argv=None) -> int:
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--no-correction", action="store_true",
                    help="do not widen the pair intervals for the number of pairs")
+    p.add_argument("--common-clips", action="store_true",
+                   help="use only the clips that every system has in every acquisition")
     p.add_argument("--project", type=int, nargs="*", default=None, metavar="K",
                    help="numbers of acquisitions for which the half-width of each "
                         "difference is projected (default: 3 5 8 12 20; none to skip)")
@@ -424,7 +426,8 @@ def main(argv=None) -> int:
                 value=args.value, models=args.model, level=args.level,
                 n_boot=args.bootstrap, n_perm=args.permutations, seed=args.seed,
                 correction="none" if args.no_correction else "bonferroni",
-                project=repeated.PROJECT if args.project is None else args.project)
+                project=repeated.PROJECT if args.project is None else args.project,
+                common_clips=args.common_clips)
         except (OSError, ValueError) as e:
             print(f"fdbja compare-runs: {e}", file=sys.stderr)
             return 2
