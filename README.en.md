@@ -580,7 +580,9 @@ Notes:
   scored under two names?), events that share system, clip and event index within one acquisition (a
   result written twice?), and acquisitions scored under different conditions (fdbja version, event
   boundaries, how system activity is detected, ASR backend and so on; score them again with one version and
-  one config). The scoring conditions shared by the acquisitions are kept under `scoring` in
+  one config). ASR backends are compared for the compared task and systems only. Conditions that the compared
+  value does not use (the ASR and VAP settings, for the no-reaction and barge-in values) give no warning when
+  they differ and are listed under `scoring.differing_not_used`. The scoring conditions shared by the acquisitions are kept under `scoring` in
   `compare_runs.json`, and the fdbja version that ran `compare-runs` under `toolkit_version`.
 - The statement is decided on the interval before rounding. Numbers in `compare_runs.json` have six significant
   digits. The tables show three decimals, and three significant digits for values below 0.01.

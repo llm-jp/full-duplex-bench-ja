@@ -79,21 +79,53 @@ Interval = Tuple[float, float]
 
 #: scoring conditions of ``results.json`` that the acquisitions have to share
 SCORING_KEYS = ("toolkit_version", "boundaries", "system_activity", "smooth_tt_roles",
-                "asr", "asr_by_model", "vap_checkpoint", "pause_response_settings")
+                "asr", "asr_by_model", "vap_checkpoint", "vapd_boundary_settings",
+                "alpha_calibration", "pause_response_settings")
+#: per-event values decided on the audio alone (``metrics/pause_response.py``) ...
+AUDIO_ONLY_VALUES = ("pause_response", "no_response", "interrupt")
+#: ... and the conditions that these values do not use
+NOT_USED_BY_AUDIO_ONLY = ("asr", "asr_by_model", "vap_checkpoint", "vapd_boundary_settings",
+                          "alpha_calibration")
 
 
-def scoring_conditions(results: Sequence[Dict[str, Any]]) -> Tuple[Dict[str, Any], List[str]]:
-    """The scoring conditions that every acquisition was scored under, and the
-    names of those that differ between acquisitions."""
+def scoring_conditions(results: Sequence[Dict[str, Any]], task: Optional[str] = None,
+                       value: Optional[str] = None, models: Optional[Sequence[str]] = None,
+                       ) -> Tuple[Dict[str, Any], List[str], List[str]]:
+    """The scoring conditions that every acquisition was scored under, the names
+    of those that differ between acquisitions, and the names of those that
+    differ but that the compared value does not use.
+
+    With ``task`` (and ``models``), the per-system transcription backends
+    (``asr_by_model``, keys ``<task>/<system>``) are compared for the compared
+    task and systems only, and the one-line summary ``asr`` is left to them
+    when every acquisition has them. With a ``value`` decided on the audio
+    alone, the transcription and VAP conditions go to the third list."""
+    per_system = all(isinstance(r.get("asr_by_model"), dict) for r in results)
+
+    def view(r: Dict[str, Any], key: str) -> Any:
+        v = r.get(key)
+        if key == "asr_by_model" and isinstance(v, dict) and task is not None:
+            v = {k: b for k, b in v.items()
+                 if str(k).startswith(task + "/")
+                 and (models is None or str(k)[len(task) + 1:] in models)}
+            return v or None
+        return v
+
     shared: Dict[str, Any] = {}
     differing: List[str] = []
+    not_used: List[str] = []
     for key in SCORING_KEYS:
-        values = [r.get(key) for r in results]
-        if any(v != values[0] for v in values[1:]):
+        values = [view(r, key) for r in results]
+        if all(v == values[0] for v in values[1:]):
+            if values[0] is not None:
+                shared[key] = values[0]
+        elif value in AUDIO_ONLY_VALUES and key in NOT_USED_BY_AUDIO_ONLY:
+            not_used.append(key)
+        elif key == "asr" and per_system and task is not None:
+            continue                     # asr_by_model says which systems are concerned
+        else:
             differing.append(key)
-        elif values[0] is not None:
-            shared[key] = values[0]
-    return shared, differing
+    return shared, differing, not_used
 
 
 def _r(x: Optional[float]) -> Optional[float]:
@@ -475,7 +507,7 @@ def compare_runs(results: Sequence[Dict[str, Any]], margin: float, task: str = D
     z = {m: _linearized(*tables[m]) for m in names}
 
     warnings: List[str] = []
-    scored, scored_differently = scoring_conditions(results)
+    scored, scored_differently, scored_unused = scoring_conditions(results, task, value, names)
     if scored_differently:
         warnings.append("the acquisitions were not scored under the same conditions ("
                         + ", ".join(scored_differently) + "): what differs between them is "
@@ -576,7 +608,8 @@ def compare_runs(results: Sequence[Dict[str, Any]], margin: float, task: str = D
 
     return {
         "task": task, "value": value, "note": NOTE, "toolkit_version": __version__,
-        "scoring": {"shared": scored, "differing": scored_differently},
+        "scoring": {"shared": scored, "differing": scored_differently,
+                    "differing_not_used": scored_unused},
         "n_acquisitions": k, "n_clips": c, "common_clips": bool(common_clips),
         "acquisitions": list(labels) if labels else [str(i + 1) for i in range(k)],
         "settings": {"margin": margin, "level": level, "pair_level": round(1 - alpha_pair, 6),

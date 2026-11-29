@@ -509,6 +509,11 @@ def test_on_the_results_of_the_dummy_pipeline(tmp_path):
     values = {e["task"]: sorted(k for k in e if k not in ("task", "model", "clip"))
               for e in json.load(open(paths[0], encoding="utf-8"))["events"]}
     assert "pause_response" in values["pause"], values
+    # the conditions that compare-runs looks at are the ones score-offline writes
+    written = set(json.load(open(paths[0], encoding="utf-8")))
+    optional = {"vapd_boundary_settings", "alpha_calibration"}   # only when switched on
+    assert set(rp.SCORING_KEYS) - optional <= written, set(rp.SCORING_KEYS) - written
+    assert r["scoring"]["differing"] == [] and "boundaries" in r["scoring"]["shared"]
     assert rp.run(paths, 0.1, n_boot=200, n_perm=0)["n_acquisitions"] == 2
 
 
@@ -599,17 +604,83 @@ def test_scoring_conditions_are_recorded_and_differences_reported():
 
     res = _results({"a": 0.3, "b": 0.5}, n_runs=3, n_clips=40)
     for r in res:
-        r.update({"toolkit_version": "0.2.0", "boundaries": "audio", "asr": "x"})
+        r.update({"toolkit_version": "0.0.1", "boundaries": "audio", "asr": "x"})
     rep = rp.compare_runs(res, 0.1, n_boot=200, n_perm=0)
-    assert rep["toolkit_version"] == __version__
-    assert rep["scoring"] == {"shared": {"toolkit_version": "0.2.0", "boundaries": "audio",
-                                         "asr": "x"}, "differing": []}
+    # the version that ran compare-runs, not the one that scored the acquisitions
+    assert rep["toolkit_version"] == __version__ != "0.0.1"
+    assert rep["scoring"] == {"shared": {"toolkit_version": "0.0.1", "boundaries": "audio",
+                                         "asr": "x"}, "differing": [], "differing_not_used": []}
     assert not any("scored" in w for w in rep["warnings"])
     res[2]["boundaries"] = "transcript"
     rep = rp.compare_runs(res, 0.1, n_boot=200, n_perm=0)
     assert rep["scoring"]["differing"] == ["boundaries"]
     assert "boundaries" not in rep["scoring"]["shared"]
     assert any("not scored under the same conditions (boundaries)" in w for w in rep["warnings"])
+
+
+def test_scoring_conditions_of_results_without_them():
+    res = _results({"a": 0.3, "b": 0.5}, n_runs=3, n_clips=40)
+    rep = rp.compare_runs(res, 0.1, n_boot=200, n_perm=0)
+    assert rep["scoring"] == {"shared": {}, "differing": [], "differing_not_used": []}
+    assert not any("scored" in w for w in rep["warnings"])
+    res[1]["toolkit_version"] = "0.2.0"          # only one acquisition says how it was scored
+    rep = rp.compare_runs(res, 0.1, n_boot=200, n_perm=0)
+    assert rep["scoring"]["differing"] == ["toolkit_version"]
+    assert any("(toolkit_version)" in w for w in rep["warnings"])
+
+
+def test_scoring_conditions_look_at_the_compared_task_and_systems():
+    def acquisitions(value):
+        res = _results({"a": 0.3, "b": 0.5}, n_runs=3, n_clips=40, value=value)
+        for r in res:
+            r.update({"asr": "backendA", "asr_by_model": {
+                "pause/a": "backendA", "pause/b": "backendA", "smooth_tt/a": "backendA"}})
+        return res
+
+    # a system that is not compared, and another task: no warning
+    res = acquisitions("TO")
+    res[2]["asr_by_model"] = dict(res[2]["asr_by_model"], **{"pause/c": "backendB",
+                                                             "smooth_tt/a": "backendB"})
+    res[2]["asr"] = "backendA, backendB"
+    rep = rp.compare_runs(res, 0.1, value="TO", models=["a", "b"], n_boot=200, n_perm=0)
+    assert rep["scoring"]["differing"] == [] and rep["scoring"]["differing_not_used"] == []
+    assert rep["scoring"]["shared"]["asr_by_model"] == {"pause/a": "backendA",
+                                                        "pause/b": "backendA"}
+    assert not any("scored" in w for w in rep["warnings"])
+
+    # a compared system of the compared task: reported for a value that uses transcripts
+    res = acquisitions("TO")
+    res[2]["asr_by_model"] = dict(res[2]["asr_by_model"], **{"pause/b": "backendB"})
+    res[2]["asr"] = "backendA, backendB"
+    rep = rp.compare_runs(res, 0.1, value="TO", n_boot=200, n_perm=0)
+    assert rep["scoring"]["differing"] == ["asr_by_model"]
+    assert any("(asr_by_model)" in w for w in rep["warnings"])
+
+    # the same difference for the value decided on the audio alone: recorded, no warning
+    res = acquisitions("pause_response")
+    res[2]["asr_by_model"] = dict(res[2]["asr_by_model"], **{"pause/b": "backendB"})
+    res[2]["asr"] = "backendA, backendB"
+    res[0]["vap_checkpoint"] = "model.pt (sha256 000000000000)"
+    rep = rp.compare_runs(res, 0.1, n_boot=200, n_perm=0)
+    assert rep["scoring"]["differing"] == []
+    assert rep["scoring"]["differing_not_used"] == ["asr", "asr_by_model", "vap_checkpoint"]
+    assert not any("scored" in w for w in rep["warnings"])
+
+    # without asr_by_model in every acquisition, the summary line is what is compared
+    res = acquisitions("TO")
+    for r in res:
+        del r["asr_by_model"]
+    res[2]["asr"] = "backendB"
+    rep = rp.compare_runs(res, 0.1, value="TO", n_boot=200, n_perm=0)
+    assert rep["scoring"]["differing"] == ["asr"]
+
+
+def test_scoring_conditions_include_the_boundary_weighting():
+    res = _results({"a": 0.3, "b": 0.5}, n_runs=2, n_clips=40, value="vapd_boundary")
+    res[0]["vapd_boundary_settings"] = {"tau_seconds": 2.0, "tasks": ["pause"]}
+    res[1]["vapd_boundary_settings"] = {"tau_seconds": 5.0, "tasks": ["pause"]}
+    rep = rp.compare_runs(res, 0.1, value="vapd_boundary", n_boot=200, n_perm=0)
+    assert rep["scoring"]["differing"] == ["vapd_boundary_settings"]
 
 
 def test_cli_version(capsys):
