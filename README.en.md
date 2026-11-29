@@ -498,7 +498,7 @@ and `compare_runs.json` / `compare_runs.md` under `--out`.
 |---|---|
 | Value of each system | Mean over acquisitions of the per-acquisition event mean, with the per-acquisition values and an interval |
 | Difference of each pair | Difference and interval, widened so that all pairs hold at once (Bonferroni; 99.17 % per pair for six pairs) |
-| Statement | `different`: the interval excludes 0. `equivalent`: the interval lies inside ±`--margin`. `undetermined`: neither |
+| Statement | `different`: the interval excludes 0 (also when it lies inside ±`--margin`). `equivalent`: the interval includes 0 and lies inside ±`--margin`. `undetermined`: neither. `-`: no statement (see the notes) |
 | Acquisition effect | SD of the per-acquisition values, the SD when the acquisition labels are shuffled within each clip, and its p-value |
 | Projection | Half-width of the interval of each difference (the second one below) if the clips were acquired 3 / 5 / 8 / 12 / 20 times (`--project`), next to the same quantity at the present number (`now`) and the width that remains however many acquisitions are added (`limit`) |
 
@@ -508,15 +508,25 @@ Two intervals are computed and the wider one is reported (`interval_from` says w
    clips are drawn for every system and acquisition, so the comparison is paired by clip. The acquisitions at hand
    are treated as fixed.
 2. **Acquisitions and clips** (`acquisition_and_clip`): acquisitions and clips as crossed random effects. The
-   variance of the mean comes from the mean squares of the acquisition x clip table, with a t interval and
-   Satterthwaite degrees of freedom. Needs two or more acquisitions with the same events. A mean square of the
-   acquisitions (or of the clips) that falls below the residual one is replaced by the residual one and stays in
-   the degrees of freedom: a variation between acquisitions estimated at 0 is not taken as no variation. The
-   degrees of freedom are held at no less than the smaller of acquisitions − 1 and clips − 1. Dropping the
-   component instead undercovers with two or three acquisitions (on synthetic tables with two acquisitions that
-   really differ, a 95 % interval covered in 87 to 92 % of the cases); with the replacement the coverage was
-   94.6 % or more over all settings of the same tables (2 to 12 acquisitions), and with 12 acquisitions the
-   half-widths of the two rules differ by 2 % or less. Settings and results:
+   variance of the mean comes from the mean squares of the acquisition x clip table. It is split into the part
+   estimated by the mean square of the acquisitions (K − 1 degrees of freedom for K acquisitions) and the part
+   estimated by the mean square of the clips (C − 1 for C clips), and each part gets the t quantile of its own
+   degrees of freedom. Needs two or more acquisitions with the same events.
+
+   ```
+   half-width = sqrt( ( t(K−1)² × MS_acq + t(C−1)² × (MS_clip − MS_res) ) / (K × C) )
+   ```
+
+   A mean square of the acquisitions (or of the clips) that falls below the residual one is replaced by the
+   residual one: a variation between acquisitions estimated at 0 is not taken as no variation. One quantile for
+   the whole variance (Satterthwaite's degrees of freedom) undercovers with few acquisitions. On synthetic tables
+   (2 to 12 acquisitions, 60 or 200 clips, several sizes of the acquisition and residual variation; 120 settings)
+   its coverage fell to 87.1 % for a 95 % interval and to 91.5 % at the level used for six simultaneous pairs
+   (99.17 % per pair), both with two acquisitions. With a quantile per part the lowest coverage over the same 120
+   settings was 94.7 % (95 %) and 98.8 % (99.17 %), from 4,000 tables per setting; those settings run again with
+   40,000 tables gave 95.1 % and 99.3 %. The price is a wider interval. The half-width relative to the
+   one-quantile rule, at the 99.17 % level, is 1.00 to 1.07 with 12 acquisitions, 1.01 to 1.11 with 8, 1.03 to
+   1.29 with 5, 1.07 to 2.25 with 3, and 1.16 to 12.8 with 2. Settings and results:
    `docs/design/compare_runs_coverage.py` and `docs/design/compare_runs_coverage.txt`.
 
 Resampling acquisitions and clips independently in one bootstrap is not used: it is known to overestimate the
@@ -536,24 +546,32 @@ Notes:
 - With one acquisition only the clip bootstrap is reported, with a warning that the acquisition is not in the
   interval.
 - **With two or three acquisitions the interval is very wide.** The variation between acquisitions is then
-  estimated on one or two degrees of freedom, and most pairs come out `undetermined`. Treat two or three
+  estimated on one or two degrees of freedom (the t quantile on one degree of freedom is 12.7 at 95 % and 76.4
+  at 99.17 %), and most pairs come out `undetermined`. Treat two or three
   acquisitions as a pilot for choosing the number, and plan on five or more for a statement.
 - The projection assumes no variation between acquisitions for the pairs where it is estimated at 0 (they are
   listed under the table). Two or three acquisitions cannot establish that, so read those rows as the narrowest
   case.
-- A system whose events differ between acquisitions (failed clips, for example) falls back to the clip bootstrap
-  with a warning. Run `check-responses` first.
+- For a system whose number of events differs between acquisitions (failed clips, for example) the
+  acquisition x clip interval cannot be built. Its value gets the clip bootstrap interval and **no statement is
+  made** for its pairs (`-`, with a warning), so that an interval without the variation between acquisitions is
+  never the basis of `different` or `equivalent`. Run `check-responses` first, then acquire again or pass
+  `--common-clips`.
 - Every acquisition must contain all compared systems, on the same clips.
 - **The systems need events on the same clips as well.** If one system has no event on a clip, the values and
   the differences are not on the same set of clips (a warning says so). `--common-clips` keeps only the clips
-  that every system has in every acquisition and reports how many were left out.
+  on which every system has the same number of events in every acquisition and reports how many were left out.
 - The pair intervals use narrower tails the more pairs there are, so too few bootstrap replicates make their
   limits unstable. When fewer than 10 replicates fall beyond a limit, a warning gives the `--bootstrap` to use.
 - Input checks: the same file given twice, a system named twice, a file that is not a `results.json` of
-  `score-offline`, or a single clip with events stop with an error. Events whose value is not a finite number are
-  left out and counted. Acquisitions with the same value on every clip are reported (a check that one result was
-  not given under two names).
-- The statement is decided on the interval before rounding. Numbers in the output have six significant digits.
+  `score-offline`, a single clip with events, a `--margin` that is not a positive finite number, or an event
+  value that is not a number (a string or a boolean) stop with an error. Events whose value is NaN or infinite
+  are left out and counted. Warnings are given for acquisitions with the same value on every clip (one result
+  given under two names?), systems with the same value on every clip in every acquisition (the same responses
+  scored under two names?), and events that share system, clip and event index within one acquisition (a
+  result written twice?).
+- The statement is decided on the interval before rounding. Numbers in `compare_runs.json` have six significant
+  digits. The tables show three decimals, and three significant digits for values below 0.01.
 - Where the sampling seed can be set, change it per acquisition. Reusing one seed understates the variation.
 - The interval describes the clips of this evaluation set and acquisitions under these conditions. It does not
   cover another corpus or how an API behaves on another day.

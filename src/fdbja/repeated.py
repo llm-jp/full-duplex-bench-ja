@@ -12,8 +12,10 @@ acquisitions of the same clips (one file per acquisition, each written by
 * the difference of every pair of systems, with an interval that holds for
   all pairs at once (Bonferroni), and one of three statements:
 
-  - ``different``: the interval excludes 0;
-  - ``equivalent``: the interval lies inside ``-margin .. +margin``;
+  - ``different``: the interval excludes 0 (it can still lie inside the
+    margin: a difference that is there and is smaller than the margin);
+  - ``equivalent``: the interval includes 0 and lies inside
+    ``-margin .. +margin``;
   - ``undetermined``: neither. More acquisitions or clips are needed; this
     is not evidence of no difference.
 
@@ -26,16 +28,22 @@ which acquisition was drawn.
    the acquisitions at hand as given.
 2. ``acquisition_and_clip``: acquisitions and clips as crossed random effects.
    The variance of the mean is estimated from the mean squares of the
-   acquisition x clip table and the interval uses Student's t with
-   Satterthwaite's degrees of freedom. A mean square below the residual one
-   (a component estimated below 0) is replaced by the residual one and keeps
-   its own degrees of freedom: with two or three acquisitions an acquisition
-   component estimated at 0 is weak evidence that there is none, and the
-   interval stays wide. It needs two or more acquisitions with the same
-   events in each.
+   acquisition x clip table, in two parts: the one that the acquisitions
+   estimate (K - 1 degrees of freedom) and the one that the clips estimate
+   (C - 1). Each part is multiplied by the Student's t quantile of its own
+   degrees of freedom. A mean square below the residual one (a component
+   estimated below 0) is replaced by the residual one. With two or three
+   acquisitions the interval is therefore wide whatever these acquisitions
+   show: so few say little about how much acquisitions vary. One t quantile
+   with Satterthwaite's degrees of freedom is not used: with few acquisitions
+   these follow the data, and the interval is too narrow whenever the
+   acquisitions at hand happen to agree. It needs two or more acquisitions
+   with the same events in each.
 
 The reported interval is the wider of the two. With one acquisition only (1)
-is available and the output says so. Resampling acquisitions and clips
+is available and the output says so. With two or more acquisitions whose
+events differ, (2) cannot be built: the clip interval is reported and no
+statement is made. Resampling acquisitions and clips
 independently in one bootstrap is not used: it overstates the residual
 component by a factor of 3 (Owen 2007, "The pigeonhole bootstrap").
 
@@ -154,27 +162,32 @@ def _event_tables(results: Sequence[Dict[str, Any]], task: str, value: str,
         twice = sorted({m for m in models if list(models).count(m) > 1})
         raise ValueError("a system is named more than once: " + ", ".join(twice))
     per_run: List[Dict[str, Dict[str, List[float]]]] = []
-    not_finite = 0
+    not_finite = repeated = 0
     for k, res in enumerate(results):
         events = res.get("events") if isinstance(res, dict) else None
         if not isinstance(events, list):
             raise ValueError(f"acquisition {k + 1} is not a results.json of score-offline "
                              "(no list of events)")
         cells: Dict[str, Dict[str, List[float]]] = {}
+        seen_events = set()
         for e in events:
             if not isinstance(e, dict) or e.get("task") != task or e.get(value) is None:
                 continue
             if e.get("model") is None or e.get("clip") is None:
                 raise ValueError(f"acquisition {k + 1}: an event of {task!r} has no model "
                                  "or no clip")
-            try:
-                x = float(e[value])
-            except (TypeError, ValueError):
+            if isinstance(e[value], (bool, np.bool_)) or not isinstance(
+                    e[value], (int, float, np.integer, np.floating)):
                 raise ValueError(f"acquisition {k + 1}: {value!r} is not a number "
-                                 f"({e[value]!r})") from None
+                                 f"({e[value]!r})")
+            x = float(e[value])
             if not math.isfinite(x):
                 not_finite += 1
                 continue
+            if e.get("event_index") is not None:
+                key = (str(e["model"]), str(e["clip"]), str(e["event_index"]))
+                repeated += key in seen_events
+                seen_events.add(key)
             cell = cells.setdefault(str(e["model"]), {}).setdefault(str(e["clip"]), [0.0, 0])
             cell[0] += x
             cell[1] += 1
@@ -191,10 +204,13 @@ def _event_tables(results: Sequence[Dict[str, Any]], task: str, value: str,
     clips = sorted(set().union(*[set(cells[m]) for cells in per_run for m in names]))
     dropped = 0
     if common_clips:
-        every = [c for c in clips if all(c in cells[m] for cells in per_run for m in names)]
+        every = [c for c in clips
+                 if all(c in cells[m] for cells in per_run for m in names)
+                 and all(len({cells[m][c][1] for cells in per_run}) == 1 for m in names)]
         dropped, clips = len(clips) - len(every), every
         if not clips:
-            raise ValueError("no clip has events for every system in every acquisition")
+            raise ValueError("no clip has the same events for every system in every "
+                             "acquisition")
     index = {c: i for i, c in enumerate(clips)}
     tables = {}
     for m in names:
@@ -205,7 +221,8 @@ def _event_tables(results: Sequence[Dict[str, Any]], task: str, value: str,
                 if c in index:
                     s[k, index[c]], n[k, index[c]] = tot, cnt
         tables[m] = (s, n)
-    return names, clips, tables, {"not_finite": not_finite, "clips_dropped": dropped}
+    return names, clips, tables, {"not_finite": not_finite, "clips_dropped": dropped,
+                                  "repeated": repeated}
 
 
 def event_tables(results: Sequence[Dict[str, Any]], task: str = DEFAULT_TASK,
@@ -216,7 +233,8 @@ def event_tables(results: Sequence[Dict[str, Any]], task: str = DEFAULT_TASK,
     each acquisition. ``S[k, c]`` is the sum of ``value`` over the events of clip
     ``c`` in acquisition ``k`` and ``N[k, c]`` their number (events whose value is
     missing or not finite are left out). With ``common_clips`` only the clips
-    that every system has in every acquisition are kept."""
+    for which every system has the same number of events in every acquisition
+    are kept."""
     return _event_tables(results, task, value, models, common_clips)[:3]
 
 
@@ -236,43 +254,58 @@ def _linearized(s: np.ndarray, n: np.ndarray) -> Optional[np.ndarray]:
     return (s - r * n[0][None, :]) / n[0].mean()
 
 
+def _without_rounding(z: np.ndarray, scale: float) -> np.ndarray:
+    """``z`` with the entries that are rounding error next to ``scale`` set to 0
+    (the difference of two systems that differ by a constant is not exactly
+    constant in floating point)."""
+    return np.where(np.abs(z) <= 1e-12 * scale, 0.0, z)
+
+
 # ---------------------------------------------------------------------------
 # Intervals
 # ---------------------------------------------------------------------------
 
-def _floored(ms_run: float, ms_clip: float, ms_res: float, k: int, c: int,
-             ) -> Tuple[float, float]:
-    """``(v, df)``: ``v / (k c)`` is the variance of the grand mean. A mean square
-    below the residual one is replaced by the residual one and keeps its own
-    degrees of freedom, so that a component estimated at 0 from few acquisitions
-    (or clips) still widens the interval through the degrees of freedom."""
-    mr, mc = max(ms_run, ms_res), max(ms_clip, ms_res)
-    v = mr + mc - ms_res
-    if v <= 0:
-        return 0.0, float("nan")
-    den = mr ** 2 / (k - 1) + mc ** 2 / (c - 1) + ms_res ** 2 / ((k - 1) * (c - 1))
-    # Satterthwaite with a subtracted term can fall below the smallest of the
-    # degrees of freedom that enter; it is held there
-    return v, max(v * v / den, float(min(k - 1, c - 1)))
+def _parts(ms_run: float, ms_clip: float, ms_res: float) -> Tuple[float, float]:
+    """``(a, b)``: ``(a + b) / (k c)`` is the variance of the grand mean. ``a`` is
+    estimated by the acquisitions (their mean square) and ``b`` by the clips (their
+    mean square minus the residual one). A mean square below the residual one (a
+    component estimated below 0) is replaced by the residual one."""
+    return max(ms_run, ms_res), max(ms_clip, ms_res) - ms_res
+
+
+def _half(a: float, b: float, k: int, c: int, alpha: float) -> float:
+    """Half-width of the interval of the grand mean: each part of the variance
+    with the t quantile of its own degrees of freedom. One quantile with
+    Satterthwaite's degrees of freedom covers too rarely with few acquisitions
+    (docs/design/compare_runs_coverage.txt)."""
+    p = 1 - alpha / 2
+    return math.sqrt((t_quantile(k - 1, p) ** 2 * a + t_quantile(c - 1, p) ** 2 * b) / (k * c))
 
 
 def variance_components(z: np.ndarray) -> Dict[str, Any]:
     """Variance of the grand mean of ``z`` (acquisitions x clips), both taken as
-    random, from the mean squares of the table, with Satterthwaite's degrees of
-    freedom. A component estimated below 0 is reported as 0; in the variance its
-    mean square is replaced by the residual one (see ``_floored``)."""
+    random, from the mean squares of the table. A component estimated below 0 is
+    reported as 0. ``var_mean`` is the sum of ``acquisition_part`` and
+    ``clip_part`` (see ``_parts``); it is ``None`` when every cell has the same
+    value."""
     k, c = z.shape
     g = z.mean()
     rm, cm = z.mean(axis=1), z.mean(axis=0)
     ms_run = c * float(((rm - g) ** 2).sum()) / (k - 1)
     ms_clip = k * float(((cm - g) ** 2).sum()) / (c - 1)
     ms_res = float(((z - rm[:, None] - cm[None, :] + g) ** 2).sum()) / ((k - 1) * (c - 1))
-    a, b = ms_run - ms_res, ms_clip - ms_res
-    out = {"acquisition_sd": math.sqrt(max(a, 0.0) / c), "clip_sd": math.sqrt(max(b, 0.0) / k),
-           "residual_sd": math.sqrt(ms_res), "var_mean": None, "df": None}
-    v, df = _floored(ms_run, ms_clip, ms_res, k, c)
-    if v > 0:
-        out.update(var_mean=v / (k * c), df=df)
+    tiny = 1e-12 * max(ms_run, ms_clip, ms_res)     # below this a component is rounding
+    if ms_run - ms_res <= tiny:
+        ms_run = min(ms_run, ms_res)
+    if ms_clip - ms_res <= tiny:
+        ms_clip = min(ms_clip, ms_res)
+    pa, pb = _parts(ms_run, ms_clip, ms_res)
+    out = {"acquisition_sd": math.sqrt(max(ms_run - ms_res, 0.0) / c),
+           "clip_sd": math.sqrt(max(ms_clip - ms_res, 0.0) / k),
+           "residual_sd": math.sqrt(ms_res), "var_mean": None,
+           "acquisition_part": pa / (k * c), "clip_part": pb / (k * c)}
+    if pa + pb > 0:
+        out["var_mean"] = (pa + pb) / (k * c)
     return out
 
 
@@ -281,7 +314,9 @@ def projected_half_widths(z: np.ndarray, alpha: float, acquisitions: Sequence[in
     """Half-width of the variance-components interval if the same clips were
     acquired ``k`` times, from the components estimated on ``z``, and its limit
     for many acquisitions (what the choice of clips alone leaves). ``now`` is
-    the same quantity at the present number of acquisitions. A plan for the next
+    the same quantity at the present number of acquisitions. With few
+    acquisitions most of the gain comes from the t quantile of K - 1 degrees of
+    freedom getting smaller, not from the variance. A plan for the next
     experiment, not a result: with few acquisitions the components themselves are
     uncertain, and an acquisition component estimated at 0 (``acquisition_sd``)
     is projected as none."""
@@ -291,8 +326,7 @@ def projected_half_widths(z: np.ndarray, alpha: float, acquisitions: Sequence[in
                             vc["residual_sd"] ** 2)
 
     def half(k: int) -> float:
-        v, df = _floored(c * v_run + v_res, k * v_clip + v_res, v_res, k, c)
-        return t_quantile(df, 1 - alpha / 2) * math.sqrt(v / (k * c)) if v > 0 else 0.0
+        return _half(c * v_run + v_res, k * v_clip, k, c, alpha)
 
     limit = t_quantile(c - 1, 1 - alpha / 2) * math.sqrt(v_clip / c) if v_clip > 0 else 0.0
     return {"half_width": {str(k): _r(half(k)) for k in acquisitions if k >= 2},
@@ -307,7 +341,8 @@ def _components_interval(point: float, z: Optional[np.ndarray], alpha: float,
     vc = variance_components(z)
     if vc["var_mean"] is None:
         return point, point               # every cell has the same value
-    half = t_quantile(vc["df"], 1 - alpha / 2) * math.sqrt(vc["var_mean"])
+    k, c = z.shape
+    half = _half(vc["acquisition_part"] * k * c, vc["clip_part"] * k * c, k, c, alpha)
     return point - half, point + half
 
 
@@ -338,7 +373,8 @@ def _wider(a: Optional[Interval], b: Optional[Interval],
 
 def judge(interval: Optional[Sequence[float]], margin: float) -> Optional[str]:
     """``different`` | ``equivalent`` | ``undetermined`` for the interval of a
-    difference and the equivalence margin."""
+    difference and the equivalence margin. An interval that excludes 0 is
+    ``different`` even when it lies inside the margin."""
     if interval is None:
         return None
     lo, hi = interval
@@ -383,14 +419,18 @@ def compare_runs(results: Sequence[Dict[str, Any]], margin: float, task: str = D
     """Values, pairwise differences and the three-way statement over the
     acquisitions ``results`` (the parsed ``results.json`` of each). ``margin`` is
     the largest difference treated as none, in the unit of ``value``. The
-    statement is decided on the unrounded interval. ``common_clips`` keeps only
-    the clips that every system has in every acquisition."""
+    statement is decided on the unrounded interval; with two or more
+    acquisitions it is made only when the acquisition x clip interval can be
+    built (the same events in every acquisition). ``common_clips`` keeps only
+    the clips for which every system has the same number of events in every
+    acquisition."""
     if not results:
         raise ValueError("no acquisitions")
     if not 0 < level < 1:
         raise ValueError("level must be between 0 and 1")
-    if margin <= 0:
-        raise ValueError("margin must be positive")
+    if isinstance(margin, bool) or not isinstance(margin, (int, float)) \
+            or not math.isfinite(margin) or margin <= 0:
+        raise ValueError("margin must be a positive number")
     if correction not in ("bonferroni", "none"):
         raise ValueError("correction must be bonferroni|none")
     if n_boot < 0 or n_perm < 0:
@@ -425,19 +465,25 @@ def compare_runs(results: Sequence[Dict[str, Any]], margin: float, task: str = D
     uneven = [m for m in names if k > 1 and z[m] is None]
     if uneven:
         warnings.append("the acquisitions do not have the same events for: "
-                        + ", ".join(uneven) + "; the acquisition x clip interval is "
-                        "skipped for them and the clip bootstrap is reported")
+                        + ", ".join(uneven) + "; the acquisition x clip interval cannot be "
+                        "built for them: the clip bootstrap is reported for their values "
+                        "and no statement is made for their pairs; --common-clips keeps "
+                        "only the clips with the same events in every acquisition")
     lacking = {m: int((tables[m][1] == 0).all(axis=0).sum()) for m in names}
     lacking = {m: v for m, v in lacking.items() if v}
     if lacking:
         warnings.append("the systems do not have events on the same clips ("
                         + ", ".join(f"{m}: {c - v} of {c} clips" for m, v in lacking.items())
                         + "): their values and differences are not on the same set of clips; "
-                        "--common-clips keeps only the clips that every system has in every "
-                        "acquisition")
+                        "--common-clips keeps only the clips with the same events for every "
+                        "system in every acquisition")
     if info["clips_dropped"]:
-        warnings.append(f"{info['clips_dropped']} clip(s) without events for every system in "
-                        "every acquisition were left out (--common-clips)")
+        warnings.append(f"{info['clips_dropped']} clip(s) without the same events for every "
+                        "system in every acquisition were left out (--common-clips)")
+    if info["repeated"]:
+        warnings.append(f"{info['repeated']} event(s) have the system, clip and event_index "
+                        "of another event of the same acquisition; each is counted; check "
+                        "that no result was written twice")
     if info["not_finite"]:
         warnings.append(f"{info['not_finite']} event(s) whose {value!r} is not a finite number "
                         "were left out")
@@ -448,6 +494,13 @@ def compare_runs(results: Sequence[Dict[str, Any]], margin: float, task: str = D
         warnings.append("acquisitions with the same value on every clip for every system: "
                         + ", ".join(f"{i} and {j}" for i, j in same) + "; unless the systems "
                         "are deterministic, check that the same file was not given twice")
+    twins = [f"{a} and {b}" for a, b in pairs
+             if np.array_equal(tables[a][0], tables[b][0])
+             and np.array_equal(tables[a][1], tables[b][1])]
+    if twins:
+        warnings.append("systems with the same value on every clip in every acquisition: "
+                        + ", ".join(twins) + "; check that the same responses were not "
+                        "scored under two names")
     tail = n_boot * min(alpha, alpha_pair) / 2
     if 0 < n_boot and tail < FEW_TAIL_DRAWS:
         need = int(math.ceil(FEW_TAIL_DRAWS / (min(alpha, alpha_pair) / 2) / 1000.0) * 1000)
@@ -479,11 +532,16 @@ def compare_runs(results: Sequence[Dict[str, Any]], margin: float, task: str = D
         point = float(np.nanmean(per_run[a]) - np.nanmean(per_run[b]))
         clip_iv = (_percentile(_over_acquisitions(draws[a]) - _over_acquisitions(draws[b]),
                                alpha_pair) if n_boot > 0 else None)
-        zd = z[a] - z[b] if z[a] is not None and z[b] is not None else None
+        zd = None
+        if z[a] is not None and z[b] is not None:
+            zd = _without_rounding(z[a] - z[b], max(np.abs(z[a]).max(), np.abs(z[b]).max()))
         comp_iv = _components_interval(point, zd, alpha_pair)
         final, which = _wider(clip_iv, comp_iv)
+        # two or more acquisitions whose events differ: the clip interval leaves
+        # the variation between acquisitions out, and nothing is stated on it
+        stated = judge(final, margin) if k == 1 or zd is not None else None
         entry = {"a": a, "b": b, "difference": _r(point), "interval": _out(final),
-                 "interval_from": which, "statement": judge(final, margin),
+                 "interval_from": which, "statement": stated,
                  "intervals": {"clip": _out(clip_iv), "acquisition_and_clip": _out(comp_iv)}}
         if zd is not None and project:
             entry["projection"] = projected_half_widths(zd, alpha_pair, project)
@@ -505,11 +563,18 @@ def compare_runs(results: Sequence[Dict[str, Any]], margin: float, task: str = D
 # Report
 # ---------------------------------------------------------------------------
 
-def _iv(interval: Optional[List[float]], signed: bool = False) -> str:
-    if interval is None:
+def _n(x: Optional[float], signed: bool = False) -> str:
+    """Three decimals; three significant digits for a value below 0.01."""
+    if x is None:
         return "-"
-    f = "{:+.3f}" if signed else "{:.3f}"
-    return f"{f.format(interval[0])} to {f.format(interval[1])}"
+    small = 0 < abs(x) < 0.01
+    return format(x, ("+" if signed else "") + (".3g" if small else ".3f"))
+
+
+def _iv(interval: Optional[List[float]], signed: bool = False) -> str:
+    if interval is None or None in interval:
+        return "-"
+    return f"{_n(interval[0], signed)} to {_n(interval[1], signed)}"
 
 
 def format_report(r: Dict[str, Any]) -> str:
@@ -528,18 +593,20 @@ def format_report(r: Dict[str, Any]) -> str:
     for m, e in r["systems"].items():
         eff = e.get("acquisition_effect")
         lines.append(
-            f"| {m} | {e['value']:.3f} | {_iv(e['interval'])} | {e['interval_from'] or '-'} | "
-            + " ".join(f"{v:.3f}" for v in e["per_acquisition"]) + " | "
-            + (f"{eff['sd_of_acquisitions']:.3f} ({eff['sd_when_shuffled']:.3f}) | {eff['p']:.3f}"
-               if eff else "- | -") + " |")
+            f"| {m} | {_n(e['value'])} | {_iv(e['interval'])} | {e['interval_from'] or '-'} | "
+            + " ".join(_n(v) for v in e["per_acquisition"]) + " | "
+            + (f"{_n(eff['sd_of_acquisitions'])} ({_n(eff['sd_when_shuffled'])}) | "
+               f"{eff['p']:.3f}" if eff else "- | -") + " |")
     if r["differences"]:
         lines += ["", "| a − b | difference | interval | from | statement |", "|---|---|---|---|---|"]
         for d in r["differences"]:
-            lines.append(f"| {d['a']} − {d['b']} | {d['difference']:+.3f} | "
+            lines.append(f"| {d['a']} − {d['b']} | {_n(d['difference'], signed=True)} | "
                          f"{_iv(d['interval'], signed=True)} | {d['interval_from'] or '-'} | "
                          f"{d['statement'] or '-'} |")
-    lines += ["", "`different`: the interval excludes 0. `equivalent`: the interval lies inside "
-              "the margin. `undetermined`: neither; not evidence of no difference.", ""]
+    lines += ["", "`different`: the interval excludes 0 (it can lie inside the margin). "
+              "`equivalent`: the interval includes 0 and lies inside the margin. "
+              "`undetermined`: neither; not evidence of no difference. `-`: no statement "
+              "(see the warnings).", ""]
     proj = [d for d in r["differences"] if d.get("projection", {}).get("half_width")]
     if proj:
         ks = list(proj[0]["projection"]["half_width"])
@@ -556,9 +623,9 @@ def format_report(r: Dict[str, Any]) -> str:
             pr = d["projection"]
             if not pr["acquisition_sd"]:
                 zero.append(f"{d['a']} − {d['b']}")
-            lines.append(f"| {d['a']} − {d['b']} | ±{pr['now']:.3f} | "
-                         + " | ".join(f"±{v:.3f}" for v in pr["half_width"].values())
-                         + f" | ±{pr['limit']:.3f} |")
+            lines.append(f"| {d['a']} − {d['b']} | ±{_n(pr['now'])} | "
+                         + " | ".join(f"±{_n(v)}" for v in pr["half_width"].values())
+                         + f" | ±{_n(pr['limit'])} |")
         lines.append("")
         if zero:
             lines += ["The variation between acquisitions is estimated at 0 for: "

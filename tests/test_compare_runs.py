@@ -88,9 +88,14 @@ def test_variance_components_by_hand():
     assert vc["residual_sd"] == pytest.approx(ms_res ** 0.5)
     assert vc["acquisition_sd"] == pytest.approx(((ms_run - ms_res) / 3) ** 0.5)
     assert vc["clip_sd"] == pytest.approx(((ms_clip - ms_res) / 2) ** 0.5)
-    v = ms_run + ms_clip - ms_res
-    assert vc["var_mean"] == pytest.approx(v / 6)
-    assert vc["df"] == pytest.approx(v ** 2 / (ms_run ** 2 / 1 + ms_clip ** 2 / 2 + ms_res ** 2 / 2))
+    assert vc["acquisition_part"] == pytest.approx(ms_run / 6)
+    assert vc["clip_part"] == pytest.approx((ms_clip - ms_res) / 6)
+    assert vc["var_mean"] == pytest.approx((ms_run + ms_clip - ms_res) / 6)
+    # each part with the t quantile of its own degrees of freedom: 1 and 2
+    half = ((rp.t_quantile(1, 0.975) ** 2 * ms_run
+             + rp.t_quantile(2, 0.975) ** 2 * (ms_clip - ms_res)) / 6) ** 0.5
+    lo, hi = rp._components_interval(4.0, z, 0.05)
+    assert (lo, hi) == pytest.approx((4.0 - half, 4.0 + half))
 
 
 def test_both_mean_squares_below_the_residual_one():
@@ -99,8 +104,11 @@ def test_both_mean_squares_below_the_residual_one():
     vc = rp.variance_components(z)
     assert vc["acquisition_sd"] == 0.0 and vc["clip_sd"] == 0.0
     assert vc["var_mean"] == pytest.approx((2.0 / 3) / 8)
-    # Satterthwaite gives 0.6 here; it is held at the smaller of K - 1 and C - 1
-    assert vc["df"] == 1.0
+    # the acquisition mean square is replaced by the residual one; nothing is left
+    # for the clips
+    assert vc["acquisition_part"] == pytest.approx((2.0 / 3) / 8) and vc["clip_part"] == 0.0
+    lo, hi = rp._components_interval(0.5, z, 0.05)
+    assert hi - 0.5 == pytest.approx(rp.t_quantile(1, 0.975) * ((2.0 / 3) / 8) ** 0.5)
     same = rp.variance_components(np.ones((3, 4)))
     assert same["var_mean"] is None
 
@@ -112,13 +120,14 @@ def test_clip_mean_square_below_the_residual_one():
     assert vc["clip_sd"] == 0.0
     assert vc["acquisition_sd"] == pytest.approx(((18 - 2.0 / 3) / 4) ** 0.5)
     assert vc["var_mean"] == pytest.approx(18.0 / 8)
-    assert vc["df"] == 1.0          # 0.999 before it is held at K - 1
+    assert vc["acquisition_part"] == pytest.approx(18.0 / 8) and vc["clip_part"] == 0.0
 
 
-def test_acquisition_mean_square_below_the_residual_one_keeps_its_degrees_of_freedom():
+def test_acquisition_mean_square_below_the_residual_one_keeps_its_few_degrees_of_freedom():
     # A clip effect and no acquisition effect. The acquisition mean square is
-    # replaced by the residual one and stays in the degrees of freedom: with 3
-    # acquisitions they are far below C - 1, which dropping the component gives.
+    # replaced by the residual one and keeps the t quantile of K - 1 degrees of
+    # freedom: with 3 acquisitions the interval is wider than the one of the
+    # clips alone, which dropping the component gives.
     rng = np.random.default_rng(3)
     k, c, seen = 3, 40, 0
     for _ in range(200):
@@ -130,10 +139,12 @@ def test_acquisition_mean_square_below_the_residual_one_keeps_its_degrees_of_fre
         vc = rp.variance_components(z)
         assert vc["acquisition_sd"] == 0.0 and vc["clip_sd"] > 0
         assert vc["var_mean"] == pytest.approx(ms_clip / (k * c))
-        df = ms_clip ** 2 / (ms_res ** 2 / (k - 1) + ms_clip ** 2 / (c - 1)
-                             + ms_res ** 2 / ((k - 1) * (c - 1)))
-        assert vc["df"] == pytest.approx(max(df, k - 1))
-        assert vc["df"] < 0.75 * (c - 1)
+        assert vc["acquisition_part"] == pytest.approx(ms_res / (k * c))
+        lo, hi = rp._components_interval(0.0, z, 0.05)
+        tk, tc = rp.t_quantile(k - 1, 0.975), rp.t_quantile(c - 1, 0.975)
+        assert hi == pytest.approx(((tk ** 2 * ms_res + tc ** 2 * (ms_clip - ms_res))
+                                    / (k * c)) ** 0.5)
+        assert hi > tc * (ms_clip / (k * c)) ** 0.5
     assert seen > 20
 
 
@@ -178,6 +189,8 @@ def test_judge_three_ways():
     assert rp.judge([-0.05, 0.08], 0.1) == rp.EQUIVALENT
     assert rp.judge([-0.05, 0.2], 0.1) == rp.UNDETERMINED
     assert rp.judge(None, 0.1) is None
+    # a difference that is there and is smaller than the margin is a difference
+    assert rp.judge([0.02, 0.08], 0.1) == rp.DIFFERENT
 
 
 def test_clear_difference_and_equivalence():
@@ -225,7 +238,7 @@ def test_variation_between_acquisitions_widens_the_interval():
         2 * (steady["interval"][1] - steady["interval"][0])
     assert moving["acquisition_effect"]["p"] < 0.01
     assert moving["components"]["acquisition_sd"] > 0.08
-    assert steady["acquisition_effect"]["p"] > 0.01
+    assert steady["components"]["acquisition_sd"] < 0.03
     # the clip bootstrap alone does not see it
     clip = moving["intervals"]["clip"]
     assert clip[1] - clip[0] < moving["interval"][1] - moving["interval"][0]
@@ -251,6 +264,30 @@ def test_acquisitions_with_different_events_fall_back_to_the_clip_interval():
     assert r["systems"]["b"]["intervals"]["acquisition_and_clip"] is not None
     assert r["differences"][0]["intervals"]["acquisition_and_clip"] is None
     assert r["systems"]["a"]["n_events"] == [60, 60, 59]
+    # the clip interval leaves the acquisitions out: reported, and nothing is stated
+    d = r["differences"][0]
+    assert d["interval_from"] == "clip" and d["interval"] is not None
+    assert d["statement"] is None
+    assert any("no statement is made" in w and "--common-clips" in w for w in r["warnings"])
+    assert "| a − b |" in rp.format_report(r) and "| clip | - |" in rp.format_report(r)
+    c = rp.compare_runs(res, margin=0.1, n_boot=1000, n_perm=0, common_clips=True)
+    assert c["n_clips"] == 59 and c["differences"][0]["statement"] is not None
+    assert c["differences"][0]["intervals"]["acquisition_and_clip"] is not None
+
+
+def test_common_clips_keeps_the_clips_with_the_same_number_of_events():
+    # two events per clip; one event of one clip is missing in one acquisition
+    res = _results({"a": 0.5, "b": 0.5}, n_runs=3, n_clips=60, seed=6, events_per_clip=2)
+    res[1]["events"] = [e for e in res[1]["events"]
+                        if not (e["model"] == "a" and e["clip"] == "clip007"
+                                and e["event_index"] == 1)]
+    r = rp.compare_runs(res, margin=0.1, n_boot=500, n_perm=0)
+    assert r["n_clips"] == 60 and r["differences"][0]["statement"] is None
+    c = rp.compare_runs(res, margin=0.1, n_boot=500, n_perm=0, common_clips=True)
+    assert c["n_clips"] == 59 and c["systems"]["a"]["n_events"] == [118, 118, 118]
+    assert c["differences"][0]["intervals"]["acquisition_and_clip"] is not None
+    assert c["differences"][0]["statement"] is not None
+    assert any("1 clip(s) without the same events" in w for w in c["warnings"])
 
 
 def test_same_seed_same_numbers_and_added_system_keeps_the_draws():
@@ -270,8 +307,9 @@ def test_same_seed_same_numbers_and_added_system_keeps_the_draws():
 
 def test_arguments_are_checked():
     res = _results({"a": 0.5}, n_runs=2, n_clips=10)
-    with pytest.raises(ValueError, match="margin"):
-        rp.compare_runs(res, margin=0)
+    for bad in (0, -0.1, float("nan"), float("inf"), True, "0.1"):
+        with pytest.raises(ValueError, match="margin"):
+            rp.compare_runs(res, margin=bad)
     with pytest.raises(ValueError, match="level"):
         rp.compare_runs(res, margin=0.1, level=1.0)
     with pytest.raises(ValueError, match="correction"):
@@ -322,6 +360,73 @@ def test_components_interval_covers_with_two_acquisitions_that_differ():
         lo, hi = rp._components_interval(float(z.mean()), z, 0.05)
         hit += lo <= 0.0 <= hi
     assert hit / sims >= 0.96
+
+
+def test_components_interval_covers_with_two_acquisitions_and_a_small_residual():
+    # The residual is small next to the difference between the acquisitions, and
+    # the two acquisitions sometimes agree by chance. One t quantile with
+    # Satterthwaite's degrees of freedom covers the true mean in about 88 % of
+    # these tables (docs/design/compare_runs_coverage.txt); the interval must not
+    # depend on how far apart the two acquisitions happen to be.
+    rng = np.random.default_rng(0)
+    hit, sims, k, c = 0, 600, 2, 200
+    for _ in range(sims):
+        z = (rng.normal(0, 0.1, (k, 1)) + rng.normal(0, 0.2, (1, c))
+             + rng.normal(0, 0.1, (k, c)))
+        lo, hi = rp._components_interval(float(z.mean()), z, 0.05)
+        hit += lo <= 0.0 <= hi
+    assert hit / sims >= 0.93
+
+
+def test_values_that_are_not_numbers_and_repeated_events():
+    res = _results({"a": 0.4, "b": 0.6}, n_runs=2, n_clips=30, seed=17)
+    for bad in (True, "1"):
+        broken = json.loads(json.dumps(res))
+        broken[1]["events"][3]["pause_response"] = bad
+        with pytest.raises(ValueError, match="acquisition 2: 'pause_response' is not a number"):
+            rp.compare_runs(broken, margin=0.1, n_boot=200, n_perm=0)
+    twice = json.loads(json.dumps(res))
+    twice[0]["events"] += twice[0]["events"][:5]
+    r = rp.compare_runs(twice, margin=0.1, n_boot=200, n_perm=0)
+    assert any("5 event(s) have the system, clip and event_index of another event" in w
+               for w in r["warnings"])
+    assert not any("event_index" in w
+                   for w in rp.compare_runs(res, margin=0.1, n_boot=200, n_perm=0)["warnings"])
+
+
+def test_two_systems_with_the_same_table_are_reported():
+    rng = np.random.default_rng(18)
+    a = (rng.random((3, 50)) < 0.5).astype(float)
+    r = rp.compare_runs(_valued({"a": a, "b": a.copy(), "c": 1 - a}), margin=0.1,
+                        n_boot=500, n_perm=0)
+    same = [w for w in r["warnings"] if "systems with the same value on every clip" in w]
+    assert len(same) == 1 and ": a and b;" in same[0]
+    d = r["differences"][0]
+    assert (d["a"], d["b"]) == ("a", "b") and d["interval"] == [0.0, 0.0]
+    assert d["projection"]["acquisition_sd"] == 0
+    assert "estimated at 0 for: a − b" in rp.format_report(r)
+
+
+def test_a_constant_difference_has_no_variation_left_by_rounding():
+    rng = np.random.default_rng(19)
+    a = rng.normal(0.5, 0.3, (3, 40))
+    d = rp.compare_runs(_valued({"a": a, "b": a + 0.05}), margin=0.01, n_boot=500,
+                        n_perm=0)["differences"][0]
+    assert d["interval"] == pytest.approx([-0.05, -0.05], abs=1e-12)
+    assert d["projection"]["acquisition_sd"] == 0 and d["projection"]["limit"] == 0
+
+
+def test_report_keeps_the_digits_of_small_values():
+    rng = np.random.default_rng(20)
+    a = rng.normal(0.002, 0.0005, (1, 40)) + rng.normal(0, 0.0003, (3, 40))
+    b = rng.normal(0.003, 0.0005, (1, 40)) + rng.normal(0, 0.0003, (3, 40))
+    r = rp.compare_runs(_valued({"a": a, "b": b}), margin=0.0005, n_boot=500, n_perm=0)
+    text = rp.format_report(r)
+    assert r["differences"][0]["projection"]["limit"] > 0
+    assert "| 0.000 " not in text and " 0.000 |" not in text and "±0.000 |" not in text
+    assert rp._n(0.00123456) == "0.00123" and rp._n(-0.00123456, signed=True) == "-0.00123"
+    assert rp._n(0.5) == "0.500" and rp._n(0.0) == "0.000" and rp._n(None) == "-"
+    assert rp._n(0.25, signed=True) == "+0.250"
 
 
 def test_cli_writes_the_report(tmp_path, capsys):
@@ -417,7 +522,8 @@ def test_projection_matches_the_interval_at_the_current_number_and_shrinks():
     assert hw["4"] == pytest.approx((hi - lo) / 2, rel=1e-5)     # same formula at K = 4
     assert pr["now"] == hw["4"]
     assert hw["2"] > hw["4"] > hw["8"] > hw["16"] > hw["1000"] >= pr["limit"] > 0
-    assert hw["1000"] == pytest.approx(pr["limit"], rel=5e-3)
+    many = rp.projected_half_widths(z, 0.05, [10 ** 7])["half_width"][str(10 ** 7)]
+    assert many == pytest.approx(pr["limit"], rel=1e-3)
     clip_sd = rp.variance_components(z)["clip_sd"]
     assert pr["limit"] == pytest.approx(rp.t_quantile(c - 1, 0.975) * clip_sd / c ** 0.5,
                                         rel=1e-5)
@@ -546,7 +652,7 @@ def test_systems_on_different_clips_are_reported_and_can_be_restricted():
     c = rp.compare_runs(res, margin=0.1, n_boot=500, n_perm=0, common_clips=True)
     assert c["n_clips"] == 59 and c["common_clips"]
     assert c["systems"]["a"]["n_events"] == [59, 59, 59]
-    assert any("1 clip(s) without events" in w for w in c["warnings"])
+    assert any("1 clip(s) without the same events" in w for w in c["warnings"])
     assert not any("on the same clips" in w for w in c["warnings"])
     # a clip missing in one acquisition only is dropped as well
     res[2]["events"] = [e for e in res[2]["events"]
@@ -558,7 +664,7 @@ def test_systems_on_different_clips_are_reported_and_can_be_restricted():
     assert "clip007" not in clips and "clip010" not in clips and len(clips) == 58
     nothing = [{"events": [e for e in run["events"] if (e["model"] == "a") == (i == 0)
                            or e["clip"] == "clip%03d" % i]} for i, run in enumerate(res[:2])]
-    with pytest.raises(ValueError, match="no clip has events for every system"):
+    with pytest.raises(ValueError, match="no clip has the same events for every system"):
         rp.compare_runs(nothing, margin=0.1, common_clips=True)
 
 
