@@ -13,6 +13,9 @@ Config-driven evaluation. Pipeline:
     leaderboard  : rank a summary.json like the leaderboard page, optionally
                    next to the published rows (--reference)
     analyze-profile: per-system turn-taking profile + event-level report
+    compare-runs : systems compared over repeated acquisitions of the same
+                   clips (one results.json each): values, pairwise differences
+                   with intervals, different / equivalent / undetermined
 
 Outside the benchmark (no config, no transcript, numpy + soundfile only):
 
@@ -193,6 +196,30 @@ def main(argv=None) -> int:
                    help="'silent' when Smooth TT no-response share >= this")
     p.add_argument("--slow-onset", type=float, default=1.0,
                    help="'slow' when the median Smooth TT onset (s) >= this")
+
+    p = sub.add_parser(
+        "compare-runs",
+        help="compare systems over repeated acquisitions of the same clips: the value of "
+             "each system, the difference of every pair with an interval, and "
+             "different / equivalent / undetermined")
+    p.add_argument("results", nargs="+",
+                   help="results.json of score-offline, one per acquisition")
+    p.add_argument("--margin", type=float, required=True,
+                   help="largest difference treated as none, in the unit of the value "
+                        "(decide it before looking at the results)")
+    p.add_argument("--out", default=None, help="output directory")
+    p.add_argument("--task", default="pause", help="task of the events (default: pause)")
+    p.add_argument("--value", default="pause_response",
+                   help="event-level value to average (default: pause_response, "
+                        "no response + interrupt)")
+    p.add_argument("--model", nargs="+", default=None, help="only these systems")
+    p.add_argument("--level", type=float, default=0.95, help="confidence level")
+    p.add_argument("--bootstrap", type=int, default=10000, help="bootstrap replicates")
+    p.add_argument("--permutations", type=int, default=10000,
+                   help="shuffles for the check of the variation between acquisitions")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--no-correction", action="store_true",
+                   help="do not widen the pair intervals for the number of pairs")
 
     p = sub.add_parser(
         "measure",
@@ -384,6 +411,23 @@ def main(argv=None) -> int:
                     takeover_hi=args.takeover_hi, no_response_hi=args.no_response_hi,
                     slow_onset=args.slow_onset, barge_in_hi=args.barge_in_hi,
                     no_reaction_hi=args.no_reaction_hi)
+        return 0
+
+    if args.command == "compare-runs":
+        from fdbja import repeated
+        try:
+            report = repeated.run(
+                args.results, args.margin, out_dir=args.out, task=args.task,
+                value=args.value, models=args.model, level=args.level,
+                n_boot=args.bootstrap, n_perm=args.permutations, seed=args.seed,
+                correction="none" if args.no_correction else "bonferroni")
+        except (OSError, ValueError) as e:
+            print(f"fdbja compare-runs: {e}", file=sys.stderr)
+            return 2
+        print(repeated.format_report(report))
+        if args.out:
+            print(f"[fdbja] wrote {args.out}/compare_runs.json and compare_runs.md",
+                  file=sys.stderr)
         return 0
 
     if args.command == "analyze-pause":

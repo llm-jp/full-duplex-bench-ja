@@ -426,6 +426,7 @@ uv run fdbja transcribe --config configs/default.yaml [--model NAME] [--task T] 
 uv run fdbja score-offline --config configs/default.yaml [--limit N] [--model NAME]   # TOR と Pause の無反応 + 割り込み(有効にした場合は VAP-distance も)を採点し results.json / summary.json / summary.csv を出力
 uv run fdbja leaderboard --results results/summary.json [--reference docs/results.json]   # リーダーボードと同じ課題ごとの順位(Pause は無反応 + 割り込み、Smooth TT は TOR)で表示。採点条件が違えば警告
 uv run fdbja analyze-profile --results results/results.json --out results/profile   # システムごとの傾向(黙る / 被せる / 遅い)と事象単位のレポート
+uv run fdbja compare-runs run1/results.json run2/results.json run3/results.json --margin 0.1 --out results/compare   # 同じクリップで応答の取得を繰り返した結果から、システムの差を区間つきで判定(差あり / 同等 / 判定できない)
 uv run fdbja analyze-pause --eval-dir data/eval --out results/pause_gap   # Pause をギャップ長別に再集計(bootstrap CI 付き)
 uv run fdbja sample-human-eval --config configs/default.yaml --out ./human_eval   # 人手評価バンドル(Web UI 込み)
 uv run fdbja analyze-human-eval --responses <dir> --bundle ./human_eval --out <dir>   # 回収した回答の集計と自動指標との照合
@@ -490,6 +491,55 @@ Pause の傾向と散布図の横軸は、聴取実験で確認した指標(無�
   (`metrics.pause_response.reaction_text_margin_seconds`、既定 0.2 秒)を 0〜0.3 秒で動かすと、内訳が 10 ポイント以上変わるシステムがありました。
 - 短い反応が少ないシステムでは割合が安定しません。`profile.md` には件数を併記しています。
 - 測っているのは、ポーズの中の短い反応だけです。相手が話している最中の相槌(Backchanneling 課題)は含みません。
+
+### 取得を繰り返してシステムを比べる(`compare-runs`)
+
+音声対話システムは、同じクリップでも取得のたびに違う応答を返します(サンプリング、ストリーミングのタイミング、サーバの負荷)。
+1 回の取得から出した値は、その 1 回ぶんの値です。1 回の取得で付けた順位は、取り直すと入れ替わることがあります。
+`compare-runs` は、同じクリップで応答の取得を繰り返し、取得ごとに `score-offline` で採点した `results.json` を並べて受け取り、
+システムの値と、システムどうしの差を区間つきで出します。
+
+```bash
+# 取得ごとに infer → transcribe → score-offline を行い、output.dir を分けておく
+uv run fdbja compare-runs run1/results.json run2/results.json run3/results.json \
+  --margin 0.1 --out results/compare
+```
+
+既定では Pause の順位に使う指標(無反応 + 割り込み。`--task pause --value pause_response`)を比べます。
+`--value` には `results.json` の `events` にある事象ごとの値のキーを指定できます(例: `--task smooth_tt --value TO`、`--value no_response`)。
+平均で比べられる値が対象です(応答の遅れの中央値には使えません)。
+
+出力は標準出力の表と、`--out` のディレクトリの `compare_runs.json` / `compare_runs.md` です。
+
+| 出力 | 内容 |
+|-----|------|
+| システムの値 | 取得ごとの事象の平均を、取得について平均したもの。取得ごとの値と区間を併記 |
+| システムの差 | すべての組の差と区間。区間は、全部の組について同時に成り立つ水準に広げる(Bonferroni。組が 6 つなら 1 組あたり 99.17 %) |
+| 判定 | `different`(差あり)= 区間が 0 を含まない / `equivalent`(同等)= 区間が ±`--margin` の中に収まる / `undetermined`(判定できない)= どちらでもない |
+| 取得の間の違い | 取得ごとの値の標準偏差と、クリップごとに取得の順を入れ替えたときの標準偏差、その p 値(取得の間の違いが、クリップごとのばらつきで説明できる範囲かどうか) |
+
+区間には 2 つのばらつきが入ります。
+
+1. **クリップの選び方**(`clip`): クリップを単位とする bootstrap(百分位)。1 つのクリップの事象はまとめて引き、すべてのシステムと取得で同じクリップを引くので、
+   システムどうしの比較はクリップで対応づけたものになります。手元の取得は固定したものとして扱います。
+2. **取得とクリップの両方**(`acquisition_and_clip`): 取得とクリップを交差した変量効果とみなし、取得 × クリップの表の平均平方から平均の分散を見積もります
+   (0 を下回った成分は 0 とする)。区間は t 分布で、自由度は Satterthwaite の近似です。取得が 2 回以上あり、どの取得にも同じ事象があるときに使えます。
+
+報告する区間は、2 つのうち広いほうです(`interval_from` にどちらかを書きます)。取得とクリップを 1 つの bootstrap で独立に引き直す方法は使いません。
+残差の成分を約 3 倍に見積もることが知られているためです(Owen, 2007)。
+
+使うときの注意:
+
+- **`--margin` は結果を見る前に決めます。** 「この差までは同じとみなす」という大きさで、データから決まるものではありません。値の単位は指標の単位です
+  (無反応 + 割り込みは 0〜2)。あとから動かすと、判定を選べてしまいます。
+- **`undetermined` は「差が無い」ではありません。** 取得の回数かクリップの数が足りず、差があるとも同等とも言えない、という結果です。
+- **取得の回数も先に決めます。** 結果を見ながら取得を足していくと、区間の水準が保てません。
+- 取得が 1 回だけのときは、クリップの bootstrap だけを出し、取得の間の違いが区間に入っていないことを注意として表示します。
+  取得が 2〜3 回のときは、取得の成分の自由度が小さいので、取得の間の違いが大きいシステムでは区間が広くなります。
+- 取得によって事象がそろわないシステム(失敗したクリップがあるなど)は、クリップの bootstrap だけになります(注意を表示)。先に `check-responses` で取得を点検してください。
+- どの取得にも、比べるシステムが全部入っている必要があります。クリップは取得の間で同じものを使います。
+- サンプリングの seed を固定できるシステムでは、取得ごとに seed を変えます。同じ seed のままだと、取得の間の違いを小さく見積もります。
+- 区間が表すのは、この評価セットのクリップと、この条件での取得についてのばらつきです。別のコーパスや別の日の API の挙動までは含みません。
 
 ### ASR バックエンド
 
@@ -909,10 +959,11 @@ src/fdbja/
   cli.py                    # fdbja コマンド(reconstruct | infer | transcribe | score-offline
                             #              | check-responses | leaderboard | analyze-pause | analyze-profile
                             #              | sample-human-eval | analyze-human-eval)
-                            #              | measure | make-profile)
+                            #              | measure | make-profile | measure-contexts | compare-runs)
   config.py  runner.py  report.py  io_audio.py
   summary.py                # 95% 区間・応答の遅れ・採点条件(summary.json / summary.csv)
   turn_profile.py           # analyze-profile(システムの傾向と事象単位のレポート)
+  repeated.py               # compare-runs(取得を繰り返した結果からシステムの差を判定)
   response_check.py         # check-responses(infer の出力の点検)
   measurement.py            # measure / make-profile(任意の 2 チャネル録音のタイミング統計、基準プロファイル)
   data/event_detection.py   # pause / smooth_tt / bc 検出器(jchat 入力)
@@ -996,6 +1047,9 @@ WhisperX BSD-2-Clause)であれば、採点結果の利用に商用・非商用�
 ## バージョン / 変更履歴
 
 - **未リリース** — アダプタ間の公平性の修正(「既知の限界」の 4〜6)、`analyze-profile` の Pause の内訳、取得した応答の点検。掲載値は変えていない(修正後のアダプタでの応答の取り直しはこれから)。
+  - `compare-runs`(新規): 同じクリップで応答の取得を繰り返した `results.json` を並べて受け取り、システムの値とシステムどうしの差を区間つきで出す。
+    区間は、クリップの bootstrap と、取得 × クリップの分散成分による区間の広いほう。差は全部の組について同時に成り立つ水準(Bonferroni)で、
+    `different` / `equivalent` / `undetermined` の 3 通りに判定する(`--margin` は必須)。採点の値は変わらない。
   - 文書: 「Full-Duplex-Bench v1 / v1.5 との対応」を追加(課題の対応、Pause Handling と Smooth Turn-Taking の判定のルールの違い、Backchanneling の値の違い)。
     TOR の説明を「同じ定義」から「同じ考え方の指標(しきい値と見る範囲は違う)」に直した。採点の値は変わらない。
   - `check-responses`(新規): `infer` の出力を採点の前に点検する。受信の記録を再生し、時間軸のルールの不一致、入力の途中で終わった受信、全クリップが空の出力、

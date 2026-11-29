@@ -1,0 +1,434 @@
+"""Comparison of systems over repeated acquisitions (``fdbja compare-runs``).
+
+A system does not answer the same clip the same way twice: sampling,
+streaming and the load of the server all move the response. One acquisition
+therefore gives one draw of each value, and a ranking read from it can change
+on the next acquisition. This module takes the ``results.json`` of several
+acquisitions of the same clips (one file per acquisition, each written by
+``score-offline``) and reports, for one event-level value:
+
+* the value of each system: the mean over acquisitions of the event mean, the
+  value of each acquisition, and an interval;
+* the difference of every pair of systems, with an interval that holds for
+  all pairs at once (Bonferroni), and one of three statements:
+
+  - ``different``: the interval excludes 0;
+  - ``equivalent``: the interval lies inside ``-margin .. +margin``;
+  - ``undetermined``: neither. More acquisitions or clips are needed; this
+    is not evidence of no difference.
+
+Two sources of variation enter the interval: which clips are in the set, and
+which acquisition was drawn.
+
+1. ``clip``: percentile bootstrap over clips. The events of a clip are drawn
+   together, and the same clips are drawn for every system and acquisition,
+   so the comparison of two systems is paired by clip. This interval treats
+   the acquisitions at hand as given.
+2. ``acquisition_and_clip``: acquisitions and clips as crossed random effects.
+   The variance of the mean is estimated from the mean squares of the
+   acquisition x clip table (a component estimated below 0 is set to 0) and
+   the interval uses Student's t with Satterthwaite's degrees of freedom.
+   It needs two or more acquisitions with the same events in each.
+
+The reported interval is the wider of the two. With one acquisition only (1)
+is available and the output says so. Resampling acquisitions and clips
+independently in one bootstrap is not used: it overstates the residual
+component about threefold (Owen 2007, "The pigeonhole bootstrap").
+
+``margin`` is a choice of the user, not a property of the data: decide it
+before looking at the results.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import math
+import os
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+
+from fdbja.summary import stream_seed
+
+DIFFERENT, EQUIVALENT, UNDETERMINED = "different", "equivalent", "undetermined"
+DEFAULT_TASK, DEFAULT_VALUE = "pause", "pause_response"
+FEW_CLIPS = 30
+NOTE = ("mean over acquisitions of the event mean; the interval is the wider of the clip "
+        "bootstrap and the acquisition x clip variance components; pair intervals hold "
+        "for all pairs at once")
+
+
+def _r(x: Optional[float]) -> Optional[float]:
+    return None if x is None else round(float(x), 4)
+
+
+def _pair(lo: float, hi: float) -> List[float]:
+    return [_r(lo), _r(hi)]
+
+
+# ---------------------------------------------------------------------------
+# Student's t (the base dependencies have no t table). Few acquisitions and many
+# pairs put the quantile far in the tail (1 degree of freedom at 99.6 % is 76),
+# so the distribution function is computed exactly, not by quadrature.
+# ---------------------------------------------------------------------------
+
+def _beta_cf(a: float, b: float, x: float) -> float:
+    """Continued fraction of the incomplete beta function (modified Lentz)."""
+    tiny = 1e-300
+    qab, qap, qam = a + b, a + 1.0, a - 1.0
+    c, d = 1.0, 1.0 - qab * x / qap
+    d = 1.0 / (d if abs(d) > tiny else tiny)
+    h = d
+    for m in range(1, 400):
+        for aa in (m * (b - m) * x / ((qam + 2 * m) * (a + 2 * m)),
+                   -(a + m) * (qab + m) * x / ((a + 2 * m) * (qap + 2 * m))):
+            d = 1.0 + aa * d
+            d = 1.0 / (d if abs(d) > tiny else tiny)
+            c = 1.0 + aa / c
+            c = c if abs(c) > tiny else tiny
+            step = d * c
+            h *= step
+        if abs(step - 1.0) < 1e-14:
+            break
+    return h
+
+
+def _beta_inc(a: float, b: float, x: float) -> float:
+    """Regularized incomplete beta function I_x(a, b)."""
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    ln = (math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b)
+          + a * math.log(x) + b * math.log1p(-x))
+    if x < (a + 1.0) / (a + b + 2.0):
+        return math.exp(ln) * _beta_cf(a, b, x) / a
+    return 1.0 - math.exp(ln) * _beta_cf(b, a, 1.0 - x) / b
+
+
+def t_quantile(df: float, p: float) -> float:
+    """The ``p`` quantile (0.5 < p < 1) of Student's t; ``df`` need not be an
+    integer (Satterthwaite)."""
+    if not 0.5 < p < 1.0 or df <= 0:
+        raise ValueError("t_quantile needs 0.5 < p < 1 and df > 0")
+
+    def upper(t: float) -> float:          # P(T > t)
+        return 0.5 * _beta_inc(df / 2.0, 0.5, df / (df + t * t))
+
+    lo, hi = 0.0, 1.0
+    while upper(hi) > 1.0 - p and hi < 1e12:
+        hi *= 2.0
+    for _ in range(200):
+        mid = (lo + hi) / 2.0
+        if upper(mid) > 1.0 - p:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2.0
+
+
+# ---------------------------------------------------------------------------
+# The acquisition x clip table of one system
+# ---------------------------------------------------------------------------
+
+def event_tables(results: Sequence[Dict[str, Any]], task: str = DEFAULT_TASK,
+                 value: str = DEFAULT_VALUE, models: Optional[Sequence[str]] = None,
+                 ) -> Tuple[List[str], List[str], Dict[str, Tuple[np.ndarray, np.ndarray]]]:
+    """``(models, clips, {model: (S, N)})`` from the ``results.json`` contents of
+    each acquisition. ``S[k, c]`` is the sum of ``value`` over the events of clip
+    ``c`` in acquisition ``k`` and ``N[k, c]`` their number (events whose value is
+    missing are left out)."""
+    per_run: List[Dict[str, Dict[str, List[float]]]] = []
+    for res in results:
+        cells: Dict[str, Dict[str, List[float]]] = {}
+        for e in res.get("events", []):
+            if e.get("task") != task or e.get(value) is None:
+                continue
+            cell = cells.setdefault(str(e["model"]), {}).setdefault(str(e["clip"]), [0.0, 0])
+            cell[0] += float(e[value])
+            cell[1] += 1
+        per_run.append(cells)
+    seen = sorted(set().union(*[set(c) for c in per_run])) if per_run else []
+    names = list(models) if models else seen
+    for k, cells in enumerate(per_run):
+        missing = [m for m in names if m not in cells]
+        if missing:
+            raise ValueError(f"acquisition {k + 1} has no {task!r} events with {value!r} "
+                             f"for: {', '.join(missing)}")
+    if not names:
+        raise ValueError(f"no {task!r} events with the value {value!r}")
+    clips = sorted(set().union(*[set(cells[m]) for cells in per_run for m in names]))
+    index = {c: i for i, c in enumerate(clips)}
+    tables = {}
+    for m in names:
+        s = np.zeros((len(per_run), len(clips)))
+        n = np.zeros((len(per_run), len(clips)))
+        for k, cells in enumerate(per_run):
+            for c, (tot, cnt) in cells[m].items():
+                s[k, index[c]], n[k, index[c]] = tot, cnt
+        tables[m] = (s, n)
+    return names, clips, tables
+
+
+def _run_values(w: np.ndarray, s: np.ndarray, n: np.ndarray) -> np.ndarray:
+    """Event mean of each acquisition under the clip weights ``w`` (b x clips)."""
+    den = w @ n.T
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(den > 0, (w @ s.T) / den, np.nan)
+
+
+def _linearized(s: np.ndarray, n: np.ndarray) -> Optional[np.ndarray]:
+    """Per-clip values whose grand mean has (to first order) the variance of the
+    system value; ``None`` unless every acquisition has the same events."""
+    if s.shape[0] < 2 or s.shape[1] < 2 or not np.all(n == n[0:1]) or n[0].sum() == 0:
+        return None
+    r = s.sum() / (s.shape[0] * n[0].sum())
+    return (s - r * n[0][None, :]) / n[0].mean()
+
+
+# ---------------------------------------------------------------------------
+# Intervals
+# ---------------------------------------------------------------------------
+
+def variance_components(z: np.ndarray) -> Dict[str, Any]:
+    """Variance of the grand mean of ``z`` (acquisitions x clips), both taken as
+    random. A component estimated below 0 is set to 0 and the degrees of freedom
+    (Satterthwaite) are computed from the mean squares that remain."""
+    k, c = z.shape
+    g = z.mean()
+    rm, cm = z.mean(axis=1), z.mean(axis=0)
+    ms_run = c * float(((rm - g) ** 2).sum()) / (k - 1)
+    ms_clip = k * float(((cm - g) ** 2).sum()) / (c - 1)
+    ms_res = float(((z - rm[:, None] - cm[None, :] + g) ** 2).sum()) / ((k - 1) * (c - 1))
+    a, b = ms_run - ms_res, ms_clip - ms_res
+    if a > 0 and b > 0:
+        v = ms_run + ms_clip - ms_res
+        den = ms_run ** 2 / (k - 1) + ms_clip ** 2 / (c - 1) + ms_res ** 2 / ((k - 1) * (c - 1))
+    elif a > 0:
+        v, den = ms_run, ms_run ** 2 / (k - 1)
+    elif b > 0:
+        v, den = ms_clip, ms_clip ** 2 / (c - 1)
+    else:
+        v, den = ms_res, ms_res ** 2 / ((k - 1) * (c - 1))
+    out = {"acquisition_sd": math.sqrt(max(a, 0.0) / c), "clip_sd": math.sqrt(max(b, 0.0) / k),
+           "residual_sd": math.sqrt(ms_res), "var_mean": None, "df": None}
+    if v > 0:
+        out.update(var_mean=v / (k * c), df=v ** 2 / den)
+    return out
+
+
+def _components_interval(point: float, z: Optional[np.ndarray], alpha: float,
+                         ) -> Optional[List[float]]:
+    if z is None:
+        return None
+    vc = variance_components(z)
+    if vc["var_mean"] is None:
+        return _pair(point, point)        # every cell has the same value
+    half = t_quantile(vc["df"], 1 - alpha / 2) * math.sqrt(vc["var_mean"])
+    return _pair(point - half, point + half)
+
+
+def _percentile(theta: np.ndarray, alpha: float) -> Optional[List[float]]:
+    theta = theta[~np.isnan(theta)]
+    if len(theta) == 0:
+        return None
+    lo, hi = np.percentile(theta, [100 * alpha / 2, 100 * (1 - alpha / 2)])
+    return _pair(lo, hi)
+
+
+def _wider(a: Optional[List[float]], b: Optional[List[float]],
+           ) -> Tuple[Optional[List[float]], Optional[str]]:
+    if a is None and b is None:
+        return None, None
+    if b is None or (a is not None and a[1] - a[0] >= b[1] - b[0]):
+        return a, "clip"
+    return b, "acquisition_and_clip"
+
+
+def judge(interval: Optional[List[float]], margin: float) -> Optional[str]:
+    """``different`` | ``equivalent`` | ``undetermined`` for the interval of a
+    difference and the equivalence margin."""
+    if interval is None:
+        return None
+    lo, hi = interval
+    if lo > 0 or hi < 0:
+        return DIFFERENT
+    if lo >= -margin and hi <= margin:
+        return EQUIVALENT
+    return UNDETERMINED
+
+
+def acquisition_effect(z: np.ndarray, n_perm: int = 10000, seed: int = 0) -> Dict[str, Any]:
+    """Whether the acquisitions differ by more than the clip-level noise explains:
+    the SD of the acquisition means, against the same SD after the acquisition
+    labels are shuffled within every clip."""
+    k, c = z.shape
+    rng = np.random.default_rng(seed)
+    obs = float(z.mean(axis=1).std(ddof=1))
+    count, total, done = 0, 0.0, 0
+    while done < n_perm:
+        m = min(max(1, 2_000_000 // (k * c)), n_perm - done)
+        order = rng.random((m, k, c)).argsort(axis=1)
+        sd = np.take_along_axis(np.broadcast_to(z, (m, k, c)), order, axis=1
+                                ).mean(axis=2).std(axis=1, ddof=1)
+        count += int((sd >= obs - 1e-15).sum())
+        total += float(sd.sum())
+        done += m
+    return {"sd_of_acquisitions": _r(obs), "sd_when_shuffled": _r(total / n_perm),
+            "p": _r((1 + count) / (1 + n_perm))}
+
+
+# ---------------------------------------------------------------------------
+# The comparison
+# ---------------------------------------------------------------------------
+
+def compare_runs(results: Sequence[Dict[str, Any]], margin: float, task: str = DEFAULT_TASK,
+                 value: str = DEFAULT_VALUE, models: Optional[Sequence[str]] = None,
+                 level: float = 0.95, n_boot: int = 10000,
+                 n_perm: int = 10000, seed: int = 0, correction: str = "bonferroni",
+                 labels: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+    """Values, pairwise differences and the three-way statement over the
+    acquisitions ``results`` (the parsed ``results.json`` of each). ``margin`` is
+    the largest difference treated as none, in the unit of ``value``."""
+    if not results:
+        raise ValueError("no acquisitions")
+    if not 0 < level < 1:
+        raise ValueError("level must be between 0 and 1")
+    if margin <= 0:
+        raise ValueError("margin must be positive")
+    if correction not in ("bonferroni", "none"):
+        raise ValueError("correction must be bonferroni|none")
+    names, clips, tables = event_tables(results, task, value, models)
+    k, c = len(results), len(clips)
+    pairs = list(itertools.combinations(names, 2))
+    alpha = 1 - level
+    alpha_pair = alpha / len(pairs) if pairs and correction == "bonferroni" else alpha
+
+    rng = np.random.default_rng(stream_seed(seed, task, value))
+    draws = {m: np.empty((n_boot, k)) for m in names}
+    chunk = max(1, 2_000_000 // max(1, c))
+    for i in range(0, n_boot, chunk):
+        b = min(chunk, n_boot - i)
+        w = rng.multinomial(c, np.full(c, 1.0 / c), size=b).astype(np.float64)
+        for m in names:
+            draws[m][i:i + b] = _run_values(w, *tables[m])
+    ones = np.ones((1, c))
+    per_run = {m: _run_values(ones, *tables[m])[0] for m in names}
+    z = {m: _linearized(*tables[m]) for m in names}
+
+    warnings: List[str] = []
+    if k == 1:
+        warnings.append("one acquisition: the intervals cover the choice of clips only; "
+                        "the variation between acquisitions is not in them")
+    if c < FEW_CLIPS:
+        warnings.append(f"{c} clips: the clip bootstrap is unreliable with fewer than "
+                        f"{FEW_CLIPS}")
+    uneven = [m for m in names if k > 1 and z[m] is None]
+    if uneven:
+        warnings.append("the acquisitions do not have the same events for: "
+                        + ", ".join(uneven) + "; the acquisition x clip interval is "
+                        "skipped for them and the clip bootstrap is reported")
+
+    systems = {}
+    for m in names:
+        point = float(np.nanmean(per_run[m]))
+        clip_iv = _percentile(np.nanmean(draws[m], axis=1), alpha) if n_boot > 0 else None
+        comp_iv = _components_interval(point, z[m], alpha)
+        final, which = _wider(clip_iv, comp_iv)
+        entry = {"value": _r(point), "interval": final, "interval_from": which,
+                 "per_acquisition": [_r(v) for v in per_run[m]],
+                 "n_events": [int(x) for x in tables[m][1].sum(axis=1)],
+                 "intervals": {"clip": clip_iv, "acquisition_and_clip": comp_iv}}
+        if z[m] is not None:
+            vc = variance_components(z[m])
+            entry["components"] = {key: _r(vc[key]) for key in
+                                   ("acquisition_sd", "clip_sd", "residual_sd")}
+            if n_perm > 0:
+                entry["acquisition_effect"] = acquisition_effect(
+                    z[m], n_perm, stream_seed(seed, task, value, m))
+        systems[m] = entry
+
+    differences = []
+    for a, b in pairs:
+        point = float(np.nanmean(per_run[a]) - np.nanmean(per_run[b]))
+        clip_iv = (_percentile(np.nanmean(draws[a], axis=1) - np.nanmean(draws[b], axis=1),
+                               alpha_pair) if n_boot > 0 else None)
+        zd = z[a] - z[b] if z[a] is not None and z[b] is not None else None
+        comp_iv = _components_interval(point, zd, alpha_pair)
+        final, which = _wider(clip_iv, comp_iv)
+        differences.append({"a": a, "b": b, "difference": _r(point), "interval": final,
+                            "interval_from": which, "statement": judge(final, margin),
+                            "intervals": {"clip": clip_iv, "acquisition_and_clip": comp_iv}})
+
+    return {
+        "task": task, "value": value, "note": NOTE,
+        "n_acquisitions": k, "n_clips": c,
+        "acquisitions": list(labels) if labels else [str(i + 1) for i in range(k)],
+        "settings": {"margin": margin, "level": level, "pair_level": round(1 - alpha_pair, 6),
+                     "correction": correction if len(pairs) > 1 else "none",
+                     "n_pairs": len(pairs), "bootstrap": {"n": n_boot, "seed": seed},
+                     "permutations": n_perm},
+        "systems": systems, "differences": differences, "warnings": warnings,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Report
+# ---------------------------------------------------------------------------
+
+def _iv(interval: Optional[List[float]], signed: bool = False) -> str:
+    if interval is None:
+        return "-"
+    f = "{:+.3f}" if signed else "{:.3f}"
+    return f"{f.format(interval[0])} to {f.format(interval[1])}"
+
+
+def format_report(r: Dict[str, Any]) -> str:
+    s = r["settings"]
+    lines = [f"# {r['task']} / {r['value']}: {r['n_acquisitions']} acquisition(s), "
+             f"{r['n_clips']} clips", "",
+             f"Intervals: {100 * s['level']:g} % per system; for the differences "
+             f"{100 * s['pair_level']:.4g} % each ({s['n_pairs']} pair(s), "
+             f"correction: {s['correction']}). Equivalence margin: ±{s['margin']:g}.", ""]
+    for w in r["warnings"]:
+        lines.append(f"- warning: {w}")
+    if r["warnings"]:
+        lines.append("")
+    lines += ["| system | value | interval | from | per acquisition | SD between acquisitions "
+              "(shuffled) | p |", "|---|---|---|---|---|---|---|"]
+    for m, e in r["systems"].items():
+        eff = e.get("acquisition_effect")
+        lines.append(
+            f"| {m} | {e['value']:.3f} | {_iv(e['interval'])} | {e['interval_from'] or '-'} | "
+            + " ".join(f"{v:.3f}" for v in e["per_acquisition"]) + " | "
+            + (f"{eff['sd_of_acquisitions']:.3f} ({eff['sd_when_shuffled']:.3f}) | {eff['p']:.3f}"
+               if eff else "- | -") + " |")
+    if r["differences"]:
+        lines += ["", "| a − b | difference | interval | from | statement |", "|---|---|---|---|---|"]
+        for d in r["differences"]:
+            lines.append(f"| {d['a']} − {d['b']} | {d['difference']:+.3f} | "
+                         f"{_iv(d['interval'], signed=True)} | {d['interval_from'] or '-'} | "
+                         f"{d['statement'] or '-'} |")
+    lines += ["", "`different`: the interval excludes 0. `equivalent`: the interval lies inside "
+              "the margin. `undetermined`: neither; not evidence of no difference.", ""]
+    return "\n".join(lines)
+
+
+def run(result_paths: Sequence[str], margin: float, out_dir: Optional[str] = None,
+        **kwargs) -> Dict[str, Any]:
+    """Read the ``results.json`` of each acquisition, compare, and (with
+    ``out_dir``) write ``compare_runs.json`` and ``compare_runs.md``."""
+    loaded = []
+    for p in result_paths:
+        with open(p, encoding="utf-8") as f:
+            loaded.append(json.load(f))
+    kwargs.setdefault("labels", [str(p) for p in result_paths])
+    report = compare_runs(loaded, margin, **kwargs)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+        with open(os.path.join(out_dir, "compare_runs.json"), "w", encoding="utf-8") as f:
+            json.dump(report, f, ensure_ascii=False, indent=1)
+        with open(os.path.join(out_dir, "compare_runs.md"), "w", encoding="utf-8") as f:
+            f.write(format_report(report))
+    return report

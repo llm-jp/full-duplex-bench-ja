@@ -1,0 +1,288 @@
+"""``fdbja compare-runs``: systems compared over repeated acquisitions."""
+
+import json
+
+import numpy as np
+import pytest
+
+from fdbja import repeated as rp
+from fdbja.cli import main
+
+
+def _results(rates, n_runs=4, n_clips=120, seed=0, run_shift=None, events_per_clip=1,
+             task="pause", value="pause_response"):
+    """One ``results.json`` per acquisition. ``rates[model]`` is the probability
+    that an event has the value 1; ``run_shift[model][k]`` is added to it in
+    acquisition ``k``. Clips share a difficulty between systems and acquisitions."""
+    rng = np.random.default_rng(seed)
+    hard = rng.normal(0.0, 0.15, n_clips)
+    out = []
+    for k in range(n_runs):
+        events = []
+        for m, p in rates.items():
+            shift = run_shift[m][k] if run_shift and m in run_shift else 0.0
+            for c in range(n_clips):
+                for i in range(events_per_clip):
+                    pr = min(1.0, max(0.0, p + hard[c] + shift))
+                    events.append({"task": task, "model": m, "clip": f"clip{c:03d}",
+                                   "event_index": i, value: float(rng.random() < pr)})
+        out.append({"events": events})
+    return out
+
+
+def test_event_tables_sum_and_count_per_clip():
+    res = [{"events": [
+        {"task": "pause", "model": "a", "clip": "x", "pause_response": 1},
+        {"task": "pause", "model": "a", "clip": "x", "pause_response": 2},
+        {"task": "pause", "model": "a", "clip": "y", "pause_response": None},
+        {"task": "pause", "model": "a", "clip": "z", "pause_response": 0},
+        {"task": "smooth_tt", "model": "a", "clip": "w", "TO": 1},
+    ]}]
+    names, clips, tables = rp.event_tables(res)
+    assert names == ["a"] and clips == ["x", "z"]
+    s, n = tables["a"]
+    assert s.tolist() == [[3.0, 0.0]] and n.tolist() == [[2.0, 1.0]]
+
+
+def test_event_tables_reject_a_system_missing_from_an_acquisition():
+    res = _results({"a": 0.5, "b": 0.5}, n_runs=2, n_clips=5)
+    res[1]["events"] = [e for e in res[1]["events"] if e["model"] != "b"]
+    with pytest.raises(ValueError, match="acquisition 2 has no 'pause' events.*: b"):
+        rp.event_tables(res)
+    with pytest.raises(ValueError, match="no 'pause' events with the value 'nope'"):
+        rp.event_tables(res, value="nope")
+
+
+def test_variance_components_by_hand():
+    z = np.array([[1.0, 2.0, 6.0], [3.0, 2.0, 10.0]])
+    # grand mean 4; acquisition means 3, 5; clip means 2, 2, 8
+    vc = rp.variance_components(z)
+    ms_run, ms_clip = 3 * 2.0 / 1, 2 * 24.0 / 2
+    ms_res = 4.0 / 2      # residuals: [[0, 1, -1], [0, -1, 1]]
+    assert vc["residual_sd"] == pytest.approx(ms_res ** 0.5)
+    assert vc["acquisition_sd"] == pytest.approx(((ms_run - ms_res) / 3) ** 0.5)
+    assert vc["clip_sd"] == pytest.approx(((ms_clip - ms_res) / 2) ** 0.5)
+    v = ms_run + ms_clip - ms_res
+    assert vc["var_mean"] == pytest.approx(v / 6)
+    assert vc["df"] == pytest.approx(v ** 2 / (ms_run ** 2 / 1 + ms_clip ** 2 / 2 + ms_res ** 2 / 2))
+
+
+def test_a_component_below_zero_is_set_to_zero():
+    # no acquisition effect at all: the acquisition mean square is below the residual one
+    z = np.array([[0.0, 1.0, 0.0, 1.0], [1.0, 0.0, 1.0, 0.0]])
+    vc = rp.variance_components(z)
+    assert vc["acquisition_sd"] == 0.0 and vc["clip_sd"] == 0.0
+    assert vc["var_mean"] > 0 and vc["df"] == pytest.approx(3.0)
+    same = rp.variance_components(np.ones((3, 4)))
+    assert same["var_mean"] is None
+
+
+def test_judge_three_ways():
+    assert rp.judge([0.02, 0.3], 0.1) == rp.DIFFERENT
+    assert rp.judge([-0.3, -0.02], 0.1) == rp.DIFFERENT
+    assert rp.judge([-0.05, 0.08], 0.1) == rp.EQUIVALENT
+    assert rp.judge([-0.05, 0.2], 0.1) == rp.UNDETERMINED
+    assert rp.judge(None, 0.1) is None
+
+
+def test_clear_difference_and_equivalence():
+    res = _results({"low": 0.2, "high": 0.7, "high2": 0.7}, n_runs=6, n_clips=400, seed=1)
+    r = rp.compare_runs(res, margin=0.1, n_boot=2000, n_perm=200,
+                        models=["low", "high", "high2"])
+    by = {(d["a"], d["b"]): d for d in r["differences"]}
+    assert by[("low", "high")]["statement"] == rp.DIFFERENT
+    assert by[("low", "high")]["difference"] == pytest.approx(-0.5, abs=0.06)
+    assert by[("high", "high2")]["statement"] == rp.EQUIVALENT
+    assert r["settings"]["n_pairs"] == 3
+    assert r["settings"]["pair_level"] == pytest.approx(1 - 0.05 / 3)
+    low = r["systems"]["low"]
+    assert low["interval"][0] < low["value"] < low["interval"][1]
+    assert len(low["per_acquisition"]) == 6 and low["n_events"] == [400] * 6
+    assert low["value"] == pytest.approx(np.mean(low["per_acquisition"]), abs=1e-4)
+    assert not r["warnings"]
+
+
+def test_few_clips_are_undetermined_not_equivalent():
+    res = _results({"a": 0.5, "b": 0.5}, n_runs=2, n_clips=40, seed=2)
+    d = rp.compare_runs(res, margin=0.1, n_boot=2000, n_perm=0)["differences"][0]
+    assert d["statement"] == rp.UNDETERMINED
+
+
+def test_pair_interval_is_wider_with_the_correction():
+    res = _results({"a": 0.4, "b": 0.5, "c": 0.6}, n_runs=3, n_clips=150, seed=3)
+    with_c = rp.compare_runs(res, margin=0.1, n_boot=2000, n_perm=0)
+    without = rp.compare_runs(res, margin=0.1, n_boot=2000, n_perm=0, correction="none")
+    for x, y in zip(with_c["differences"], without["differences"]):
+        assert x["interval"][1] - x["interval"][0] > y["interval"][1] - y["interval"][0]
+    assert without["settings"]["correction"] == "none"
+    assert without["settings"]["pair_level"] == pytest.approx(0.95)
+
+
+def test_variation_between_acquisitions_widens_the_interval():
+    shift = {"a": [-0.15, 0.15, -0.1, 0.1, -0.12, 0.12]}
+    steady = rp.compare_runs(_results({"a": 0.5}, n_runs=6, n_clips=300, seed=4),
+                             margin=0.1, n_boot=2000, n_perm=500)["systems"]["a"]
+    moving = rp.compare_runs(_results({"a": 0.5}, n_runs=6, n_clips=300, seed=4,
+                                      run_shift=shift),
+                             margin=0.1, n_boot=2000, n_perm=500)["systems"]["a"]
+    assert moving["interval_from"] == "acquisition_and_clip"
+    assert moving["interval"][1] - moving["interval"][0] > \
+        2 * (steady["interval"][1] - steady["interval"][0])
+    assert moving["acquisition_effect"]["p"] < 0.01
+    assert moving["components"]["acquisition_sd"] > 0.08
+    assert steady["acquisition_effect"]["p"] > 0.01
+    # the clip bootstrap alone does not see it
+    clip = moving["intervals"]["clip"]
+    assert clip[1] - clip[0] < moving["interval"][1] - moving["interval"][0]
+
+
+def test_one_acquisition_reports_the_clip_interval_and_says_so():
+    r = rp.compare_runs(_results({"a": 0.3, "b": 0.8}, n_runs=1, n_clips=200, seed=5),
+                        margin=0.1, n_boot=2000)
+    assert any("one acquisition" in w for w in r["warnings"])
+    a = r["systems"]["a"]
+    assert a["interval_from"] == "clip" and a["intervals"]["acquisition_and_clip"] is None
+    assert "acquisition_effect" not in a and "components" not in a
+    assert r["differences"][0]["statement"] == rp.DIFFERENT
+
+
+def test_acquisitions_with_different_events_fall_back_to_the_clip_interval():
+    res = _results({"a": 0.5, "b": 0.5}, n_runs=3, n_clips=60, seed=6)
+    res[2]["events"] = [e for e in res[2]["events"]
+                        if not (e["model"] == "a" and e["clip"] == "clip007")]
+    r = rp.compare_runs(res, margin=0.1, n_boot=1000, n_perm=0)
+    assert any("do not have the same events for: a" in w for w in r["warnings"])
+    assert r["systems"]["a"]["interval_from"] == "clip"
+    assert r["systems"]["b"]["intervals"]["acquisition_and_clip"] is not None
+    assert r["differences"][0]["intervals"]["acquisition_and_clip"] is None
+    assert r["systems"]["a"]["n_events"] == [60, 60, 59]
+
+
+def test_same_seed_same_numbers_and_added_system_keeps_the_draws():
+    res = _results({"a": 0.4, "b": 0.6}, n_runs=3, n_clips=80, seed=7)
+    r1 = rp.compare_runs(res, margin=0.1, n_boot=1000, n_perm=200)
+    r2 = rp.compare_runs(res, margin=0.1, n_boot=1000, n_perm=200)
+    assert r1 == r2
+    only_a = rp.compare_runs(res, margin=0.1, n_boot=1000, n_perm=200, models=["a"])
+    assert only_a["systems"]["a"] == r1["systems"]["a"]
+    assert only_a["differences"] == []
+
+
+def test_arguments_are_checked():
+    res = _results({"a": 0.5}, n_runs=2, n_clips=10)
+    with pytest.raises(ValueError, match="margin"):
+        rp.compare_runs(res, margin=0)
+    with pytest.raises(ValueError, match="level"):
+        rp.compare_runs(res, margin=0.1, level=1.0)
+    with pytest.raises(ValueError, match="correction"):
+        rp.compare_runs(res, margin=0.1, correction="holm")
+    with pytest.raises(ValueError, match="no acquisitions"):
+        rp.compare_runs([], margin=0.1)
+
+
+def test_t_quantile_against_tables():
+    # two-sided 95 % (standard tables)
+    for df, want in ((1, 12.7062), (2, 4.3027), (5, 2.5706), (10, 2.2281), (30, 2.0423),
+                     (120, 1.9799)):
+        assert rp.t_quantile(df, 0.975) == pytest.approx(want, abs=2e-4)
+    assert rp.t_quantile(1e7, 0.975) == pytest.approx(1.95996, abs=1e-4)
+    # 1 degree of freedom is the Cauchy distribution: tan(pi (p - 1/2)), far in the tail too
+    for p in (0.9, 1 - 0.05 / 12, 1 - 0.05 / 380, 1 - 1e-6):
+        assert rp.t_quantile(1, p) == pytest.approx(np.tan(np.pi * (p - 0.5)), rel=1e-6)
+    # 2 degrees of freedom has a closed form as well
+    for p in (0.975, 1 - 0.05 / 12):
+        a = 2 * p - 1
+        assert rp.t_quantile(2, p) == pytest.approx(a * (2 / (1 - a * a)) ** 0.5, rel=1e-8)
+    assert rp.t_quantile(7.5, 0.975) < rp.t_quantile(7.0, 0.975)      # non-integer df
+    with pytest.raises(ValueError):
+        rp.t_quantile(5, 0.4)
+
+
+def test_components_interval_covers_the_true_mean_on_simulated_tables():
+    # acquisitions x clips with both effects; nominal 95 %
+    rng = np.random.default_rng(0)
+    hit, sims, k, c = 0, 400, 8, 60
+    for _ in range(sims):
+        z = (rng.normal(0, 0.03, (k, 1)) + rng.normal(0, 0.3, (1, c))
+             + rng.normal(0, 0.5, (k, c)))
+        lo, hi = rp._components_interval(float(z.mean()), z, 0.05)
+        hit += lo <= 0.0 <= hi
+    assert 0.92 <= hit / sims <= 0.985
+
+
+def test_cli_writes_the_report(tmp_path, capsys):
+    paths = []
+    for i, res in enumerate(_results({"a": 0.2, "b": 0.7}, n_runs=3, n_clips=100, seed=8)):
+        p = tmp_path / f"run{i + 1}.json"
+        p.write_text(json.dumps(res), encoding="utf-8")
+        paths.append(str(p))
+    out = tmp_path / "out"
+    rc = main(["compare-runs", *paths, "--margin", "0.1", "--out", str(out),
+               "--bootstrap", "500", "--permutations", "100"])
+    assert rc == 0
+    printed = capsys.readouterr().out
+    assert "| a − b |" in printed and "different" in printed
+    saved = json.loads((out / "compare_runs.json").read_text(encoding="utf-8"))
+    assert saved["n_acquisitions"] == 3 and saved["acquisitions"] == paths
+    assert saved["settings"]["margin"] == 0.1
+    assert (out / "compare_runs.md").read_text(encoding="utf-8").strip() == printed.strip()
+
+
+def test_cli_reports_bad_input(tmp_path, capsys):
+    assert main(["compare-runs", str(tmp_path / "missing.json"), "--margin", "0.1"]) == 2
+    assert "fdbja compare-runs:" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        main(["compare-runs", str(tmp_path / "missing.json")])     # --margin is required
+
+
+def test_on_the_results_of_the_dummy_pipeline(tmp_path):
+    """Two acquisitions of the synthetic corpus, scored by ``score-offline``: the
+    files that the command is meant to read. The baselines are deterministic, so
+    the two acquisitions agree and the intervals have no width."""
+    import importlib.util
+    import os
+
+    import yaml
+
+    from fdbja.config import Config
+    from fdbja.data.reconstruct import reconstruct
+    from fdbja.report import write_json
+    from fdbja.runner import run_infer, run_transcribe, score_offline
+
+    dummy = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                         "examples", "dummy")
+
+    def load(name):
+        spec = importlib.util.spec_from_file_location(
+            f"_dummy_{name}", os.path.join(dummy, f"{name}.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    load("make_dummy_corpus").make_dummy_corpus(str(tmp_path / "zoom1"), n_sessions=4, seed=0)
+    load("energy_asr")
+    with open(os.path.join(dummy, "config.yaml"), encoding="utf-8") as f:
+        raw = yaml.safe_load(f)
+    raw["corpus"] = {"zoom1_root": str(tmp_path / "zoom1"), "eval_dir": str(tmp_path / "eval")}
+    raw["detection"]["clips_per_task"] = 3
+    quiet = lambda *a, **k: None  # noqa: E731
+    paths = []
+    for k in (1, 2):
+        raw["output"]["dir"] = str(tmp_path / f"run{k}")
+        config = Config(raw)
+        if k == 1:
+            reconstruct(config, log=quiet)
+            run_infer(config, log=quiet)
+            run_transcribe(config, log=quiet)
+        write_json(score_offline(config, log=quiet), str(tmp_path / f"run{k}"))
+        paths.append(str(tmp_path / f"run{k}" / "results.json"))
+
+    r = rp.run(paths, 0.1, task="smooth_tt", value="TO", n_boot=200, n_perm=50)
+    assert r["n_acquisitions"] == 2 and r["n_clips"] == 3
+    assert any("3 clips" in w for w in r["warnings"])
+    d = r["differences"][0]
+    assert {d["a"], d["b"]} == {"always_talk_baseline", "silence_baseline"}
+    assert r["systems"]["silence_baseline"]["value"] == 0.0
+    assert r["systems"]["silence_baseline"]["interval"] == [0.0, 0.0]
+    if "pause_response" in json.load(open(paths[0], encoding="utf-8"))["events"][0]:
+        assert rp.run(paths, 0.1, n_boot=200, n_perm=0)["n_acquisitions"] == 2
