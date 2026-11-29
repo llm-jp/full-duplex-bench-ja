@@ -494,6 +494,13 @@ The default compares the Pause ranking metric (no-reaction + barge-in; `--task p
 `--task smooth_tt --value TO`); it does not apply to the median latency. The output is a table on standard output
 and `compare_runs.json` / `compare_runs.md` under `--out`.
 
+To try the command without recordings, write synthetic values first (the numbers mean nothing):
+
+```bash
+uv run python examples/compare_runs/make_example.py --out data/compare_example   # 3 systems x 5 acquisitions x 200 clips
+uv run fdbja compare-runs data/compare_example/run*/results.json --margin 0.1
+```
+
 | Output | Content |
 |---|---|
 | Value of each system | Mean over acquisitions of the per-acquisition event mean, with the per-acquisition values and an interval |

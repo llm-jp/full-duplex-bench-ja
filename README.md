@@ -509,6 +509,13 @@ uv run fdbja compare-runs run1/results.json run2/results.json run3/results.json 
 `--value` には `results.json` の `events` にある事象ごとの値のキーを指定できます(例: `--task smooth_tt --value TO`、`--value no_response`)。
 平均で比べられる値が対象です(応答の遅れの中央値には使えません)。
 
+録音が無くても、合成した値でコマンドと出力を確かめられます(数値に意味はありません)。
+
+```bash
+uv run python examples/compare_runs/make_example.py --out data/compare_example   # 3 システム × 5 回の取得 × 200 クリップ
+uv run fdbja compare-runs data/compare_example/run*/results.json --margin 0.1
+```
+
 出力は標準出力の表と、`--out` のディレクトリの `compare_runs.json` / `compare_runs.md` です。
 
 | 出力 | 内容 |
@@ -1020,6 +1027,7 @@ src/fdbja/
 configs/default.yaml        # 評価設定(検出閾値・モデル一覧・レイアウト)
 examples/dummy/             # 合成コーパスの生成・音量ベースの代用 ASR・動作確認用 config(自前の対話の手順の config も)
 examples/adapters/          # 自作の ModelAdapter の最小例と config
+examples/compare_runs/      # compare-runs を試すための合成の results.json を作るスクリプト
 webui/                      # 人手評価用の静的 Web UI(依存ライブラリなし)
 docs/                       # リーダーボード(GitHub Pages)と設計メモ
 tests/                      # pytest(コアのみ、外部依存なし。合成コーパスでの通し試験を含む)
@@ -1091,6 +1099,7 @@ WhisperX BSD-2-Clause)であれば、採点結果の利用に商用・非商用�
     区間は、クリップの bootstrap と、取得 × クリップの分散成分による区間の広いほう。差は全部の組について同時に成り立つ水準(Bonferroni)で、
     `different` / `equivalent` / `undetermined` の 3 通りに判定する(`--margin` は必須)。取得の回数を決めるための、区間の半幅の見込みも出す。採点の値は変わらない。
   - `fdbja --version`(新規)。結果を報告するときに書く項目の一覧を `docs/reporting.md` に追加。
+    録音が無くても `compare-runs` を試せるように、合成の値の `results.json` を作る例を `examples/compare_runs/` に追加。
   - 文書: 「Full-Duplex-Bench v1 / v1.5 との対応」を追加(課題の対応、Pause Handling と Smooth Turn-Taking の判定のルールの違い、Backchanneling の値の違い)。
     TOR の説明を「同じ定義」から「同じ考え方の指標(しきい値と見る範囲は違う)」に直した。採点の値は変わらない。
   - `check-responses`(新規): `infer` の出力を採点の前に点検する。受信の記録を再生し、時間軸のルールの不一致、入力の途中で終わった受信、全クリップが空の出力、
