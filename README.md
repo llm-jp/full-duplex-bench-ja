@@ -422,6 +422,7 @@ export VAP_REALTIME_ROOT=$(cd ../VAP-Realtime && pwd)
 uv run fdbja reconstruct --config configs/default.yaml           # LLM-jp-Zoom1 → 事象検出 → 20 秒クリップ + manifest
 uv run fdbja infer --config configs/default.yaml [--limit N]     # 話者 A の音声をモデルに流し応答を録る
 uv run fdbja check-responses --config configs/default.yaml --out results/response_check [--strict]   # 取得した応答の点検(時間軸のルールの不一致、途中で終わった受信、空の出力など)
+uv run fdbja rebuild-timeline --config configs/default.yaml --timeline legacy [--model NAME] [--task T] [--suffix S]   # 受信の記録から、応答を取り直さずに別の時間軸で配置し直し、別のシステムとして書く
 uv run fdbja transcribe --config configs/default.yaml [--model NAME] [--task T] [--backend B]   # 応答を ASR して jchat を書く
 uv run fdbja score-offline --config configs/default.yaml [--limit N] [--model NAME]   # TOR と Pause の無反応 + 割り込み(有効にした場合は VAP-distance も)を採点し results.json / summary.json / summary.csv を出力
 uv run fdbja leaderboard --results results/summary.json [--reference docs/results.json]   # リーダーボードと同じ課題ごとの順位(Pause は無反応 + 割り込み、Smooth TT は TOR)で表示。採点条件が違えば警告
@@ -692,10 +693,40 @@ models:
 
 `infer` は `combined.wav` の隣に、受信の記録 `events.json`(チャンクごとの到着時刻とサンプル数、割り込みの通知の時刻、ターンの完了などのサーバのイベント、
 受信を終えた時刻と理由 `client.receive_end`。音声と文字は含まない)と、
-受信した音声を受信順につないだ `received.wav` を書きます。この 2 つがあれば、応答を取り直さずに別のルールの時間軸を作り直せます
-(`fdbja.adapters._timeline.timeline_from_record(record, received, rule)`、`rule` は `playout` / `arrival` / `concat`)。
-`legacy` で取得した録音にも通知の時刻は残るので、後から `playout` の時間軸を作れます(`openai_realtime` の `legacy` は `conversation.item.truncate` を送らないので、
-サーバ側の会話の状態は `playout` で取得した場合と同じにはなりません)。自作のアダプタは `DialogueResponse` の `events` / `received_audio` を返さなくても動きます。
+受信した音声を受信順につないだ `received.wav` を書きます。この 2 つがあれば、応答を取り直さずに別の時間軸で配置し直せます。
+自作のアダプタは `DialogueResponse` の `events` / `received_audio` を返さなくても動きます(その出力は配置し直せません)。
+
+```bash
+uv run fdbja rebuild-timeline --config configs/default.yaml --timeline legacy   # または --timeline playout
+```
+
+`rebuild-timeline` は、config の各システムの出力を指定した時間軸で配置し直し、別のシステムとして元の出力の隣に書きます
+(名前は `<元の名前>_legacy` / `<元の名前>_playout`。`--suffix` で変えられます。`--model` / `--task` で対象を絞れます)。
+モデルにも API にも接続せず、元の出力は書き換えません。すでにある出力は飛ばします。書き終えると、config の `models` に足す行を表示します。
+
+```yaml
+models:
+  - name: gpt_realtime_legacy
+    adapter: offline
+```
+
+この行を足してから `transcribe` と `score-offline` を実行すると、1 回の取得を 2 つの時間軸で採点した値が並び、
+`timeline_by_model` にそれぞれのルールが残ります。作り直した出力の `events.json` は、`timeline` が `legacy (rebuilt)` のようになり、
+元の時間軸とルールを `rebuilt` に持ちます。取得した日時と受信の記録は元のままです。
+
+`--timeline legacy` は、記録を書いたアダプタが 0.2.0 まで使っていた配置です(`moshi_ws` は受信順の連結、`gemini_live` / `openai_realtime` は到着時刻での配置で割り込みの通知を無視、
+`openai_realtime` は入力と後ろの無音の長さで応答を打ち切る)。同梱の 3 つ以外のアダプタの記録は、`--timeline playout` だけ作れます。
+
+配置し直して変わるのは、受信した音声を置く位置だけです。次の 2 点は、その時間軸で取得し直した結果と同じになりません。
+
+- クリップの長さは元のままです。末尾の無音の長さが、その時間軸で取得した出力と違うことがあります。
+- 取得したときのサーバとアダプタの動作は変わりません。`legacy` で取得した `gemini_live` は最初の `turn_complete` で受信を終え、時計を接続の前に始めています。
+  `legacy` で取得した `openai_realtime` は `conversation.item.truncate` を送っていないので、サーバ側の会話の状態が `playout` での取得と違います。
+  逆に、`playout` で取得した `gemini_live` の記録から作った `legacy` には、0.2.0 までのアダプタが受信しなかった 2 回目以降の応答も入ります。
+  `moshi_ws` は、取得のときの動作が時間軸の設定で変わりません。配置し直した出力は、同じ受信を `legacy` で取得した場合の出力と、末尾の無音を除いて同じです。
+
+このため、0.2.0 の掲載値をそのまま再現するには `timeline: legacy` で取得してください。`rebuild-timeline` は、同じ取得の中で時間軸のルールだけを替えたときの値の違いを見るためのものです。
+Python からは `fdbja.adapters._timeline.timeline_from_record(record, received, rule)`(`rule` は `playout` / `arrival` / `concat`)で同じ配置を得られます。
 
 時刻は、入力の最初のサンプルを送る時点を 0 とするクライアントの時計です。商用 API の応答の位置には通信の遅れが含まれます(実際のクライアントで聞こえる時刻)。
 ほかのベンチマークの公開コードがこの点をどう扱っているかは、[docs/related_metrics.md](https://github.com/llm-jp/full-duplex-bench-ja/blob/main/docs/related_metrics.md) の 5 節にまとめています。
@@ -1008,12 +1039,14 @@ src/fdbja/
   cli.py                    # fdbja コマンド(reconstruct | infer | transcribe | score-offline
                             #              | check-responses | leaderboard | analyze-pause | analyze-profile
                             #              | sample-human-eval | analyze-human-eval)
-                            #              | measure | make-profile | measure-contexts | compare-runs)
+                            #              | measure | make-profile | measure-contexts | compare-runs
+                            #              | rebuild-timeline)
   config.py  runner.py  report.py  io_audio.py
   summary.py                # 95% 区間・応答の遅れ・採点条件(summary.json / summary.csv)
   turn_profile.py           # analyze-profile(システムの傾向と事象単位のレポート)
   repeated.py               # compare-runs(取得を繰り返した結果からシステムの差を判定)
   response_check.py         # check-responses(infer の出力の点検)
+  rebuild.py                # rebuild-timeline(受信の記録から別の時間軸で配置し直す)
   measurement.py            # measure / make-profile(任意の 2 チャネル録音のタイミング統計、基準プロファイル)
   data/event_detection.py   # pause / smooth_tt / bc 検出器(jchat 入力)
   data/reconstruct.py       # コーパス → 評価クリップ + manifest
@@ -1102,6 +1135,8 @@ WhisperX BSD-2-Clause)であれば、採点結果の利用に商用・非商用�
     `different` / `equivalent` / `undetermined` の 3 通りに判定する(`--margin` は必須)。取得の回数を決めるための、区間の半幅の見込みも出す。採点の値は変わらない。
   - `score-offline` が、採点した音声の時間軸のルールを `results.json` / `summary.json` の `timeline_by_model` に残す(課題とシステムごとに、最初に採点したクリップの受信の記録から。記録が無ければ `null`、記録から作り直した音声が採点した音声と違えばその旨)。
     `compare-runs` は、取得の間やシステムの間でルールが違うときに注意を表示する。採点の値は変わらない。
+  - `rebuild-timeline`(新規): 受信の記録(`events.json` / `received.wav`)から、応答を取り直さずに別の時間軸(`playout` / `legacy`)で配置し直し、
+    別のシステム(`<元の名前>_legacy` など)として元の出力の隣に書く。元の出力と採点の値は変わらない。
   - `fdbja --version`(新規)。結果を報告するときに書く項目の一覧を `docs/reporting.md` に追加。
     録音が無くても `compare-runs` を試せるように、合成の値の `results.json` を作る例を `examples/compare_runs/` に追加。
   - 文書: 「Full-Duplex-Bench v1 / v1.5 との対応」を追加(課題の対応、Pause Handling と Smooth Turn-Taking の判定のルールの違い、Backchanneling の値の違い)。

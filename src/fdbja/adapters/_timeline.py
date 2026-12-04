@@ -45,6 +45,13 @@ from fdbja import __version__
 RULES = ("playout", "arrival", "concat")
 TIMELINE_OPTIONS = ("playout", "legacy")
 DEFAULT_TIMELINE = "playout"
+#: ``timeline: legacy`` of the bundled adapters: the rule, and whether the
+#: response is cut at the length that is written (``max_samples``)
+LEGACY_LAYOUT = {
+    "moshi_ws": ("concat", False),
+    "gemini_live": ("arrival", False),
+    "openai_realtime": ("arrival", True),
+}
 RECORD_FORMAT = "fdbja.response_events/1"
 #: note written by an adapter when it stops listening (``reason`` says why)
 RECEIVE_END = "client.receive_end"

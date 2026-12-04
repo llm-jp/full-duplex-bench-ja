@@ -13,6 +13,9 @@ Config-driven evaluation. Pipeline:
     leaderboard  : rank a summary.json like the leaderboard page, optionally
                    next to the published rows (--reference)
     analyze-profile: per-system turn-taking profile + event-level report
+    rebuild-timeline: lay out recorded responses again under another timeline
+                   (from the reception records, without calling the model) and
+                   write them as a new system
     compare-runs : systems compared over repeated acquisitions of the same
                    clips (one results.json each): values, pairwise differences
                    with intervals, different / equivalent / undetermined
@@ -163,6 +166,23 @@ def main(argv=None) -> int:
     p.add_argument("--vap-checkpoint", default=None,
                    help="VAP checkpoint file name whose score-offline cache "
                         "(vap_cache/<stem>/) to read (default: the only one present)")
+
+    p = sub.add_parser(
+        "rebuild-timeline",
+        help="lay out recorded responses again under another timeline, from events.json "
+             "and received.wav and without calling the model, and write them as a new "
+             "system (<name><suffix>) next to the source")
+    p.add_argument("--config", required=True)
+    p.add_argument("--timeline", required=True, choices=("playout", "legacy"),
+                   help="the timeline to rebuild under (legacy: the layout the adapter "
+                        "of each record used up to 0.2.0)")
+    p.add_argument("--model", nargs="+", default=None,
+                   help="only these models (default: every model except the trivial "
+                        "baselines)")
+    p.add_argument("--task", nargs="+", default=None, help="only these tasks")
+    p.add_argument("--suffix", default=None,
+                   help="added to the model name for the rebuilt system "
+                        "(default: _<timeline>)")
 
     p = sub.add_parser(
         "check-responses",
@@ -412,6 +432,16 @@ def main(argv=None) -> int:
                             tasks=args.task, stall_limit=args.stall_limit,
                             records_only=args.records_only)
         return 1 if args.strict and summary["errors"] else 0
+
+    if args.command == "rebuild-timeline":
+        from fdbja import rebuild
+        try:
+            done = rebuild.run(Config.load(args.config), args.timeline, models=args.model,
+                               tasks=args.task, suffix=args.suffix)
+        except ValueError as e:
+            print(f"[fdbja] {e}", file=sys.stderr)
+            return 2
+        return 1 if done["errors"] or not (done["written"] or done["existing"]) else 0
 
     if args.command == "analyze-profile":
         from fdbja.turn_profile import run as run_profile

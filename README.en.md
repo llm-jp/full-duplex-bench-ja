@@ -764,9 +764,51 @@ model entry in the config:
 `infer` writes, next to `combined.wav`, the event record `events.json` (arrival time and sample count of every
 chunk, time of every interruption notice and of other server events, and the time and reason listening
 stopped, `client.receive_end`; no audio, no text) and `received.wav`
-(the received audio joined in order). With these two files the timeline can be rebuilt under another rule
-without calling the model again (`fdbja.adapters._timeline.timeline_from_record`). Custom adapters work without
-returning `events` / `received_audio`.
+(the received audio joined in order). With these two files the responses can be laid out again under another
+timeline without calling the model again. Custom adapters work without returning `events` / `received_audio`
+(their outputs cannot be laid out again).
+
+```bash
+uv run fdbja rebuild-timeline --config configs/default.yaml --timeline legacy   # or --timeline playout
+```
+
+`rebuild-timeline` lays out the outputs of every system of the config under the given timeline and writes them
+as a new system next to the source (`<name>_legacy` / `<name>_playout`; `--suffix` changes the suffix, `--model`
+and `--task` restrict what is rebuilt). It does not call a model or an API, leaves the source outputs as they
+are and skips clips that are already there. At the end it prints the lines to add to `models` in the config:
+
+```yaml
+models:
+  - name: gpt_realtime_legacy
+    adapter: offline
+```
+
+With these lines, `transcribe` and `score-offline` give the values of one acquisition under both timelines side
+by side, and `timeline_by_model` holds the rule of each. The `events.json` of a rebuilt clip has
+`timeline: "legacy (rebuilt)"` and keeps the timeline and rule it came from under `rebuilt`; the time of
+recording and the events are those of the source.
+
+`--timeline legacy` is the layout the adapter of each record used up to 0.2.0 (`moshi_ws`: received frames joined
+in order; `gemini_live` / `openai_realtime`: chunks placed by arrival time, interruption notices ignored;
+`openai_realtime`: response cut at the length of the input plus the trailing silence). Records of other adapters
+can only be rebuilt with `--timeline playout`.
+
+A rebuild changes where the received audio lies, nothing else. Two things are not the same as in an acquisition
+under that timeline:
+
+- The clip keeps its length, so the silence at the end can differ from an acquisition under that timeline.
+- What the server and the adapter did during the acquisition stays as it was. A `gemini_live` acquisition under
+  `legacy` stopped receiving at the first `turn_complete` and started its clock before the session was open. An
+  `openai_realtime` acquisition under `legacy` sent no `conversation.item.truncate`, so the conversation state
+  on the server differs from an acquisition under `playout`. In the other direction, a `legacy` layout rebuilt
+  from a `playout` acquisition of `gemini_live` also contains the later responses that the adapter up to 0.2.0
+  did not receive. For `moshi_ws` the timeline setting does not change the acquisition: the rebuilt output is
+  what an acquisition under `legacy` writes for the same received frames, except for the silence at the end.
+
+To reproduce values published with 0.2.0 as they are, acquire with `timeline: legacy`. `rebuild-timeline` is for
+seeing how the values change when only the timeline rule changes inside one acquisition. From Python,
+`fdbja.adapters._timeline.timeline_from_record(record, received, rule)` (`rule`: `playout` / `arrival` /
+`concat`) gives the same layout.
 How the public code of other benchmarks handles the response timeline is summarised in section 5 of
 [docs/related_metrics.md](https://github.com/llm-jp/full-duplex-bench-ja/blob/main/docs/related_metrics.md) (in Japanese).
 

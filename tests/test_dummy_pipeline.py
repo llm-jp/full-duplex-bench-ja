@@ -164,3 +164,59 @@ def test_timeline_rule_of_the_scored_audio_is_kept(tmp_path):
     assert rules["pause/always_talk_baseline"] == "concat"
     assert rules["pause/silence_baseline"] is None
     assert rules["smooth_tt/always_talk_baseline"] is None
+
+
+def test_rebuilt_timeline_is_scored_as_a_system_of_its_own(tmp_path):
+    """``rebuild-timeline`` -> an ``adapter: offline`` entry -> ``transcribe``
+    -> ``score-offline``: both layouts of one acquisition in one result."""
+    import json
+
+    import soundfile as sf
+
+    from fdbja import rebuild
+    from fdbja.adapters._timeline import ResponseTimeline
+    from fdbja.runner import _clip_ids
+
+    corpus = _load("make_dummy_corpus")
+    _load("energy_asr")
+    corpus.make_dummy_corpus(str(tmp_path / "zoom1"), n_sessions=4, seed=0)
+    with open(os.path.join(DUMMY, "config.yaml"), encoding="utf-8") as f:
+        raw = yaml.safe_load(f)
+    raw["corpus"] = {"zoom1_root": str(tmp_path / "zoom1"),
+                     "eval_dir": str(tmp_path / "eval")}
+    raw["detection"]["clips_per_task"] = 3
+    raw["output"]["dir"] = str(tmp_path / "results")
+    config = Config(raw)
+    quiet = lambda *a, **k: None  # noqa: E731
+
+    reconstruct(config, log=quiet)
+    run_infer(config, log=quiet)
+    # the baselines write no record: give one system the record of a response
+    # that arrived in one piece at time 0
+    layout = config.layout()
+    for task in config.tasks:
+        for clip in _clip_ids(config.eval_dir, task, layout):
+            combined = os.path.join(config.eval_dir, layout["model_wav"].format(
+                task=task, clip=clip, model="always_talk_baseline"))
+            audio, sr = sf.read(combined, dtype="int16", always_2d=True)
+            tl = ResponseTimeline(sr, adapter="moshi_ws")
+            tl.add_audio(0.0, audio[:, 1].copy(), item="a")
+            d = os.path.dirname(combined)
+            with open(os.path.join(d, "events.json"), "w", encoding="utf-8") as f:
+                json.dump(tl.record("playout", "playout", min_samples=len(audio)), f)
+            sf.write(os.path.join(d, "received.wav"), audio[:, 1], sr, subtype="PCM_16")
+
+    done = rebuild.run(config, "legacy", models=["always_talk_baseline"], log=quiet)
+    assert done["errors"] == 0 and done["written"] > 0
+    assert done["targets"] == ["always_talk_baseline_legacy"]
+    raw["models"].append({"name": "always_talk_baseline_legacy", "adapter": "offline",
+                          "domain": "out"})
+    config = Config(raw)
+    run_infer(config, log=quiet)                 # offline entries are skipped
+    run_transcribe(config, log=quiet)
+    res = score_offline(config, log=quiet)
+    rules = res["timeline_by_model"]
+    for task in ("pause", "smooth_tt"):
+        assert rules[f"{task}/always_talk_baseline"] == "playout"
+        assert rules[f"{task}/always_talk_baseline_legacy"] == "concat"
+        assert rules[f"{task}/silence_baseline"] is None

@@ -28,7 +28,9 @@ activity detection thresholds are not kept in `results.json`, and unreleased cod
 string across commits. Keep your own record of the config and the commit of each acquisition. The `timeline`
 rule is kept under `timeline_by_model`, but only from the reception record of the first scored clip of each
 task and system: use `check-responses` for every clip. It is `null` for outputs without a reception record
-(audio placed by hand, for example).
+(audio placed by hand, for example). For outputs laid out again with `rebuild-timeline` it is the rule after the
+rebuild: when reporting such values, also state the timeline of the acquisition (`rebuilt` in `events.json`) and
+that the values come from a rebuild.
 
 ## 2. Number of acquisitions and what can be said
 
