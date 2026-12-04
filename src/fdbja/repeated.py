@@ -79,8 +79,10 @@ Interval = Tuple[float, float]
 
 #: scoring conditions of ``results.json`` that the acquisitions have to share
 SCORING_KEYS = ("toolkit_version", "boundaries", "system_activity", "smooth_tt_roles",
-                "asr", "asr_by_model", "vap_checkpoint", "vapd_boundary_settings",
-                "alpha_calibration", "pause_response_settings")
+                "timeline_by_model", "asr", "asr_by_model", "vap_checkpoint",
+                "vapd_boundary_settings", "alpha_calibration", "pause_response_settings")
+#: conditions kept per ``<task>/<system>``
+PER_SYSTEM_KEYS = ("timeline_by_model", "asr_by_model")
 #: per-event values decided on the audio alone (``metrics/pause_response.py``) ...
 AUDIO_ONLY_VALUES = ("pause_response", "no_response", "interrupt")
 #: ... and the conditions that these values do not use
@@ -95,16 +97,19 @@ def scoring_conditions(results: Sequence[Dict[str, Any]], task: Optional[str] = 
     of those that differ between acquisitions, and the names of those that
     differ but that the compared value does not use.
 
-    With ``task`` (and ``models``), the per-system transcription backends
-    (``asr_by_model``, keys ``<task>/<system>``) are compared for the compared
-    task and systems only, and the one-line summary ``asr`` is left to them
-    when every acquisition has them. With a ``value`` decided on the audio
-    alone, the transcription and VAP conditions go to the third list."""
+    With ``task`` (and ``models``), the per-system conditions (the timeline
+    rule ``timeline_by_model`` and the transcription backends
+    ``asr_by_model``, keys ``<task>/<system>``) are compared for the compared
+    task and systems only, and the one-line summary ``asr`` is left to
+    ``asr_by_model`` when every acquisition has it. With a ``value`` decided
+    on the audio alone, the transcription and VAP conditions go to the third
+    list. The timeline rule decides where the response lies, so it is never
+    in the third list."""
     per_system = all(isinstance(r.get("asr_by_model"), dict) for r in results)
 
     def view(r: Dict[str, Any], key: str) -> Any:
         v = r.get(key)
-        if key == "asr_by_model" and isinstance(v, dict) and task is not None:
+        if key in PER_SYSTEM_KEYS and isinstance(v, dict) and task is not None:
             v = {k: b for k, b in v.items()
                  if str(k).startswith(task + "/")
                  and (models is None or str(k)[len(task) + 1:] in models)}
@@ -513,6 +518,20 @@ def compare_runs(results: Sequence[Dict[str, Any]], margin: float, task: str = D
                         + ", ".join(scored_differently) + "): what differs between them is "
                         "then not only the acquisition; score every acquisition with the "
                         "same version and the same config")
+    # the timeline rule decides where a response lies (a system without a
+    # reception record says nothing about its rule)
+    rules = {str(key)[len(task) + 1:]: str(rule)
+             for key, rule in (scored.get("timeline_by_model") or {}).items() if rule}
+    if len({r.split(" (")[0] for r in rules.values()}) > 1:
+        warnings.append("the compared systems were recorded under different timeline rules ("
+                        + ", ".join(f"{m}: {r.split(' (')[0]}" for m, r in sorted(rules.items()))
+                        + "): the rule decides where a response lies; check that the "
+                        "difference is intended and report it with the values")
+    unconfirmed = sorted(m for m, r in rules.items() if " (" in r)
+    if unconfirmed:
+        warnings.append("the timeline rule in the reception record was not confirmed on "
+                        "the scored audio for: " + ", ".join(unconfirmed)
+                        + "; run fdbja check-responses on the acquisitions")
     if k == 1:
         warnings.append("one acquisition: the intervals cover the choice of clips only; "
                         "the variation between acquisitions is not in them")

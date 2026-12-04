@@ -15,7 +15,7 @@ Japanese: [reporting.md](reporting.md)
 | Evaluation set | corpus, task (Pause / Smooth TT), number of clips and of events, how event boundaries are set (`detection.boundaries`) | config; `boundaries` in `results.json` |
 | System | model ID (the model name for an API, the revision for weights), whether instructions or a system prompt were given, whether the server-side turn detection settings were changed from the default | config; `client.session` in `events.json` |
 | Acquisition | date of acquisition, number of acquisitions, how the seed was handled (changed per acquisition where it can be set), number of failed clips | output of `check-responses` |
-| Timeline | the `timeline` rule (`playout`, `legacy`, ...). Do not put values under different rules side by side | config; `check-responses` |
+| Timeline | the `timeline` rule (`playout`, `legacy`, ...). Do not put values under different rules side by side | `timeline_by_model` in `results.json` (`playout` / `arrival` / `concat` per task and system); `check-responses` |
 | Transcription | when TOR is reported, the ASR backend and model, and how system activity is decided (`detection.system_activity`). The no-reaction and barge-in metric does not use transcripts | config; `asr` and `system_activity` in `results.json` |
 | Metric | which metric ranks the systems and which are shown for reference | "[What is evaluated](../README.en.md#what-is-evaluated)" |
 | Interval | how it is built (`interval_from`), level, number of pairs looked at together and the correction, number of bootstrap replicates and seed | `systems.<name>.interval_from` and `differences[].interval_from` in `compare_runs.json` (how it is built), `settings` (level, correction, bootstrap). Scoring conditions are under `scoring` |
@@ -24,9 +24,11 @@ Japanese: [reporting.md](reporting.md)
 A commercial API can change its behaviour under the same model name. Always state the date of acquisition.
 
 An empty `scoring.differing` in `compare_runs.json` does not replace comparing the configs. The speech
-activity detection thresholds and the `timeline` rule are not kept in `results.json`, and unreleased code
-carries the same version string across commits. Keep your own record of the config and the commit of each
-acquisition.
+activity detection thresholds are not kept in `results.json`, and unreleased code carries the same version
+string across commits. Keep your own record of the config and the commit of each acquisition. The `timeline`
+rule is kept under `timeline_by_model`, but only from the reception record of the first scored clip of each
+task and system: use `check-responses` for every clip. It is `null` for outputs without a reception record
+(audio placed by hand, for example).
 
 ## 2. Number of acquisitions and what can be said
 

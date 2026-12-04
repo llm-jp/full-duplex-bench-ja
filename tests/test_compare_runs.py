@@ -804,3 +804,65 @@ def test_cli_bad_contents_and_common_clips(tmp_path, capsys):
     assert main(["compare-runs", paths[0], paths[0], "--margin", "0.1"]) == 2
     assert "more than once" in capsys.readouterr().err
     assert main(["compare-runs", *paths, "--margin", "0.1", "--model", "a", "a"]) == 2
+
+
+def test_timeline_rule_is_a_scoring_condition():
+    def acquisitions():
+        res = _results({"a": 0.3, "b": 0.5}, n_runs=3, n_clips=40)
+        for r in res:
+            r["timeline_by_model"] = {"pause/a": "playout", "pause/b": "playout",
+                                      "smooth_tt/a": "playout"}
+        return res
+
+    rep = rp.compare_runs(acquisitions(), 0.1, n_boot=200, n_perm=0)
+    assert rep["scoring"]["differing"] == []
+    assert rep["scoring"]["shared"]["timeline_by_model"] == {"pause/a": "playout",
+                                                             "pause/b": "playout"}
+    assert not any("timeline" in w for w in rep["warnings"])
+
+    # one acquisition under another rule: reported, also for the value decided on the audio
+    res = acquisitions()
+    res[1]["timeline_by_model"]["pause/b"] = "concat"
+    rep = rp.compare_runs(res, 0.1, n_boot=200, n_perm=0)
+    assert rep["scoring"]["differing"] == ["timeline_by_model"]
+    assert rep["scoring"]["differing_not_used"] == []
+    assert any("(timeline_by_model)" in w for w in rep["warnings"])
+
+    # another task, or a system that is not compared: no warning
+    res = acquisitions()
+    res[1]["timeline_by_model"].update({"smooth_tt/a": "concat", "pause/c": "arrival"})
+    rep = rp.compare_runs(res, 0.1, models=["a", "b"], n_boot=200, n_perm=0)
+    assert rep["scoring"]["differing"] == []
+
+    # results written before the rule was kept, next to results that have it
+    res = acquisitions()
+    del res[0]["timeline_by_model"]
+    rep = rp.compare_runs(res, 0.1, n_boot=200, n_perm=0)
+    assert rep["scoring"]["differing"] == ["timeline_by_model"]
+
+
+def test_systems_recorded_under_different_timeline_rules_give_a_warning():
+    res = _results({"a": 0.3, "b": 0.5, "c": 0.4}, n_runs=3, n_clips=40)
+    for r in res:
+        r["timeline_by_model"] = {"pause/a": "playout", "pause/b": "concat", "pause/c": None}
+    rep = rp.compare_runs(res, 0.1, n_boot=200, n_perm=0)
+    assert rep["scoring"]["differing"] == []
+    warned = [w for w in rep["warnings"] if "different timeline rules" in w]
+    assert len(warned) == 1 and "a: playout, b: concat" in warned[0]
+    assert not any("not confirmed" in w for w in rep["warnings"])
+    # a system without a record says nothing about its rule
+    rep = rp.compare_runs(res, 0.1, models=["a", "c"], n_boot=200, n_perm=0)
+    assert not any("different timeline rules" in w for w in rep["warnings"])
+
+
+def test_a_rule_that_the_scored_audio_does_not_confirm_gives_a_warning():
+    res = _results({"a": 0.3, "b": 0.5}, n_runs=3, n_clips=40)
+    for r in res:
+        r["timeline_by_model"] = {
+            "pause/a": "playout",
+            "pause/b": "playout (the scored audio differs from the record)"}
+    rep = rp.compare_runs(res, 0.1, n_boot=200, n_perm=0)
+    # the same rule by name: no warning on different rules, one on the audio
+    assert not any("different timeline rules" in w for w in rep["warnings"])
+    warned = [w for w in rep["warnings"] if "not confirmed" in w]
+    assert len(warned) == 1 and warned[0].split("for: ")[1].startswith("b;")

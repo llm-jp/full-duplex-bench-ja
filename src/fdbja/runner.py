@@ -112,6 +112,7 @@ def score_offline(config: Config, limit: int = 0,
     """Score every model entry whose outputs are in place (any adapter,
     including ``offline`` and adapters this installation cannot build:
     scoring reads only files). ``models`` restricts it to these names."""
+    from fdbja.response_check import recorded_timeline
     from fdbja.summary import read_asr_meta
 
     eval_dir = config.eval_dir
@@ -123,6 +124,7 @@ def score_offline(config: Config, limit: int = 0,
         known = {m["name"] for m in config.models}
         log(f"[fdbja] not in the config: {', '.join(sorted(wanted - known))}")
     asr_backends: Dict[str, Any] = {}
+    timelines: Dict[str, Any] = {}
 
     vap_cfg = config.get("metrics", "vap_distance", default={}) or {}
     use_vap = vap_cfg.get("enabled", False)
@@ -180,6 +182,12 @@ def score_offline(config: Config, limit: int = 0,
                 if n_done == 0:
                     meta = read_asr_meta(os.path.dirname(asr_json))
                     asr_backends[f"{task}/{mname}"] = meta and meta.get("backend")
+                    # the timeline rule of the scored audio, from the reception
+                    # record of the first scored clip (check-responses looks at
+                    # every clip)
+                    timelines[f"{task}/{mname}"] = recorded_timeline(os.path.join(
+                        eval_dir, layout["model_wav"].format(
+                            task=task, clip=clip, model=mname)))
                 gt_jchat = _load_jchat(gt_json)
                 key = (task, clip)
                 if key not in event_cache:
@@ -280,7 +288,7 @@ def score_offline(config: Config, limit: int = 0,
             log(msg)
 
     return _aggregate(rows, config, models=models, asr_backends=asr_backends,
-                      vap_path=vap_path)
+                      vap_path=vap_path, timelines=timelines)
 
 
 #: ``infer`` stops a model after this many clips in a row failed (wrong key, server down)
@@ -648,7 +656,7 @@ def _build_vap_backend(config: Config):
 
 
 def _aggregate(rows, config: Config, models=None, asr_backends=None,
-               vap_path=None) -> Dict[str, Any]:
+               vap_path=None, timelines=None) -> Dict[str, Any]:
     from fdbja import summary as sm
 
     vap_cfg = config.get("metrics", "vap_distance", default={}) or {}
@@ -746,5 +754,6 @@ def _aggregate(rows, config: Config, models=None, asr_backends=None,
             else:
                 rec["lat_median"] = None
             summary.append(rec)
-    conditions = sm.scoring_conditions(config, asr_backends or {}, vap_path)
+    conditions = sm.scoring_conditions(config, asr_backends or {}, vap_path,
+                                       timelines=timelines)
     return {"summary": summary, **conditions, "events": rows}

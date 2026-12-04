@@ -437,7 +437,8 @@ Design and open questions: [docs/design/measure-contexts.md](docs/design/measure
 
 ### Outputs (`score-offline`, `analyze-profile`)
 
-`score-offline` writes `results.json` (summary, scoring conditions and per-event decisions, including the event
+`score-offline` writes `results.json` (summary, scoring conditions, among them the timeline rule of the scored
+audio per task and system under `timeline_by_model`, and per-event decisions, including the event
 times `t_start` / `t_end` and the system utterances near the judgement window, `sys_segments`), `summary.json`
 (the same without the events; the shape of `docs/results.json`) and `summary.csv` (one row per task x system,
 intervals split into `*_low` / `*_high`). The summary uses the keys of `docs/results.json`: `n` (events),
@@ -580,7 +581,9 @@ Notes:
   scored under two names?), events that share system, clip and event index within one acquisition (a
   result written twice?), and acquisitions scored under different conditions (fdbja version, event
   boundaries, how system activity is detected, ASR backend and so on; score them again with one version and
-  one config). ASR backends are compared for the compared task and systems only. Conditions that the compared
+  one config). ASR backends and timeline rules (`timeline_by_model`) are compared for the compared task and
+  systems only. A warning is also given when the compared systems were recorded under different timeline rules,
+  or when the rule in the reception record was not confirmed on the scored audio. Conditions that the compared
   value does not use (the ASR and VAP settings, for the no-reaction and barge-in values) give no warning when
   they differ and are listed under `scoring.differing_not_used`. The scoring conditions shared by the acquisitions are kept under `scoring` in
   `compare_runs.json`, and the fdbja version that ran `compare-runs` under `toolkit_version`.

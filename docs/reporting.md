@@ -14,7 +14,7 @@ fdbja で測った値を論文・報告・モデルカードに載せるとき�
 | 評価セット | コーパス、課題(Pause / Smooth TT)、クリップの数と事象の数、事象の境界の決め方(`detection.boundaries`) | config、`results.json` の `boundaries` |
 | システム | モデルの ID(API ならモデル名、重みならリビジョン)、指示文やシステムプロンプトを与えたか、サーバ側の発話区間の検出の設定を既定から変えたか | config、`events.json` の `client.session` |
 | 取得 | 取得した日、取得の回数、seed の扱い(固定できるシステムでは取得ごとに変えたか)、失敗したクリップの数 | `check-responses` の出力 |
-| 時間軸 | `timeline` のルール(`playout` / `legacy` など)。ルールが違う値どうしは並べない | config、`check-responses` |
+| 時間軸 | `timeline` のルール(`playout` / `legacy` など)。ルールが違う値どうしは並べない | `results.json` の `timeline_by_model`(課題とシステムごとの `playout` / `arrival` / `concat`)、`check-responses` |
 | 書き起こし | TOR を報告するなら、ASR のバックエンドとモデル、発話区間の決め方(`detection.system_activity`)。無反応と割り込みの指標は書き起こしを使わない | config、`results.json` の `asr` と `system_activity` |
 | 指標 | 順位に使う指標と、参考として示す指標の区別 | 「[何を評価するか](../README.md#何を評価するか)」 |
 | 区間 | 作り方(`interval_from`)、水準、同時に見た組の数と補正、bootstrap の回数と seed | `compare_runs.json` の `systems.<名前>.interval_from` と `differences[].interval_from`(作り方)、`settings`(水準、補正、bootstrap)。採点の条件は `scoring` |
@@ -23,7 +23,8 @@ fdbja で測った値を論文・報告・モデルカードに載せるとき�
 商用 API は同じモデル名のまま振る舞いが変わることがあります。取得した日は必ず書いてください。
 
 `compare_runs.json` の `scoring.differing` が空でも、config を見比べる代わりにはなりません。
-発話区間の検出のしきい値や `timeline` のルールは `results.json` に残りません。リリース前のコードは、コミットが違ってもバージョンの表記が同じです。
+発話区間の検出のしきい値は `results.json` に残りません。リリース前のコードは、コミットが違ってもバージョンの表記が同じです。
+`timeline` のルールは `timeline_by_model` に残りますが、見ているのは課題とシステムごとに最初に採点したクリップの受信の記録だけです。全部のクリップは `check-responses` で確かめてください。受信の記録が無い出力(自分で置いた音声など)では `null` です。
 取得ごとの config とコミットは、自分で記録してください。
 
 ## 2. 取得の回数と言えること

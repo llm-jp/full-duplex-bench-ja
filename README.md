@@ -445,7 +445,7 @@ uv run fdbja measure-contexts chat=<dir> task=<dir> --profile chat=chat.json --p
 
 | ファイル | 中身 |
 |---------|------|
-| `results.json` | `summary`(タスク × システム)、採点条件、`events`(事象 × システムの判定。事象の時刻 `t_start` / `t_end`、判定窓の近くのシステムの発話 `sys_segments` = `[開始, 終了, 文字数]` を含む) |
+| `results.json` | `summary`(タスク × システム)、採点条件(応答の時間軸のルール `timeline_by_model` を含む)、`events`(事象 × システムの判定。事象の時刻 `t_start` / `t_end`、判定窓の近くのシステムの発話 `sys_segments` = `[開始, 終了, 文字数]` を含む) |
 | `summary.json` | `results.json` から `events` を除いたもの。`docs/results.json` と同じ形 |
 | `summary.csv` | `summary` を 1 行 1 システム × タスクに展開したもの(区間は `*_low` / `*_high`、採点条件を各行に付記) |
 
@@ -581,7 +581,7 @@ uv run fdbja compare-runs data/compare_example/run*/results.json --margin 0.1
   すべての取得のすべてのクリップで値が同じシステムの組がある(同じ応答を 2 つの名前で採点していないか)、
   1 つの取得の中にシステム・クリップ・事象の番号が同じ事象が 2 つ以上ある(結果を 2 度書き込んでいないか)、
   取得によって採点の条件が違う(fdbja のバージョン、事象の境界、発話区間の決め方、ASR のバックエンドなど。同じバージョンと同じ config で採点し直してください)。
-  ASR の違いは、比べる課題とシステムについてだけ見ます。比べる値が使わない条件の違い(無反応と割り込みの値に対する ASR と VAP の設定)は、注意にせず `scoring.differing_not_used` に残します。
+  ASR と時間軸のルール(`timeline_by_model`)の違いは、比べる課題とシステムについてだけ見ます。時間軸のルールは、システムの間で違うときと、受信の記録のルールを採点した音声で確かめられなかったときにも注意を表示します。比べる値が使わない条件の違い(無反応と割り込みの値に対する ASR と VAP の設定)は、注意にせず `scoring.differing_not_used` に残します。
   取得に共通の採点の条件は `compare_runs.json` の `scoring` に、`compare-runs` を実行した fdbja のバージョンは `toolkit_version` に残します。
 - 判定は、丸める前の区間で行います。`compare_runs.json` の数値は有効数字 6 桁です。表は小数 3 桁で、0.01 未満の値は有効数字 3 桁で出します。
 - サンプリングの seed を固定できるシステムでは、取得ごとに seed を変えます。同じ seed のままだと、取得の間の違いを小さく見積もります。
@@ -1100,6 +1100,8 @@ WhisperX BSD-2-Clause)であれば、採点結果の利用に商用・非商用�
   - `compare-runs`(新規): 同じクリップで応答の取得を繰り返した `results.json` を並べて受け取り、システムの値とシステムどうしの差を区間つきで出す。
     区間は、クリップの bootstrap と、取得 × クリップの分散成分による区間の広いほう。差は全部の組について同時に成り立つ水準(Bonferroni)で、
     `different` / `equivalent` / `undetermined` の 3 通りに判定する(`--margin` は必須)。取得の回数を決めるための、区間の半幅の見込みも出す。採点の値は変わらない。
+  - `score-offline` が、採点した音声の時間軸のルールを `results.json` / `summary.json` の `timeline_by_model` に残す(課題とシステムごとに、最初に採点したクリップの受信の記録から。記録が無ければ `null`、記録から作り直した音声が採点した音声と違えばその旨)。
+    `compare-runs` は、取得の間やシステムの間でルールが違うときに注意を表示する。採点の値は変わらない。
   - `fdbja --version`(新規)。結果を報告するときに書く項目の一覧を `docs/reporting.md` に追加。
     録音が無くても `compare-runs` を試せるように、合成の値の `results.json` を作る例を `examples/compare_runs/` に追加。
   - 文書: 「Full-Duplex-Bench v1 / v1.5 との対応」を追加(課題の対応、Pause Handling と Smooth Turn-Taking の判定のルールの違い、Backchanneling の値の違い)。

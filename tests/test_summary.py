@@ -45,3 +45,7 @@ def test_scoring_conditions_records_checkpoint_hash(tmp_path):
     assert c["boundaries"] == "audio" and c["system_activity"] == "transcript"
     assert c["vap_checkpoint"] == f"ckpt.pt (sha256 {hashlib.sha256(b'weights').hexdigest()[:12]})"
     assert c["asr"].startswith("my_asr; unknown for 1")
+    assert c["timeline_by_model"] == {}
+    c = scoring_conditions(cfg, {}, str(ck), timelines={"pause/m": "playout", "pause/a": None})
+    assert c["timeline_by_model"] == {"pause/a": None, "pause/m": "playout"}
+    assert list(c["timeline_by_model"]) == ["pause/a", "pause/m"]
