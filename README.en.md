@@ -764,6 +764,8 @@ stopped, `client.receive_end`; no audio, no text) and `received.wav`
 (the received audio joined in order). With these two files the timeline can be rebuilt under another rule
 without calling the model again (`fdbja.adapters._timeline.timeline_from_record`). Custom adapters work without
 returning `events` / `received_audio`.
+How the public code of other benchmarks handles the response timeline is summarised in section 5 of
+[docs/related_metrics.md](https://github.com/llm-jp/full-duplex-bench-ja/blob/main/docs/related_metrics.md) (in Japanese).
 
 `infer` skips clips that already have `combined.wav`, so a run that stopped continues with the same command. A clip
 whose adapter call fails (network or API error) gets no output and one line in the log, and the run goes on; running

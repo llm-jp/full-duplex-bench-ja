@@ -698,6 +698,7 @@ models:
 サーバ側の会話の状態は `playout` で取得した場合と同じにはなりません)。自作のアダプタは `DialogueResponse` の `events` / `received_audio` を返さなくても動きます。
 
 時刻は、入力の最初のサンプルを送る時点を 0 とするクライアントの時計です。商用 API の応答の位置には通信の遅れが含まれます(実際のクライアントで聞こえる時刻)。
+ほかのベンチマークの公開コードがこの点をどう扱っているかは、[docs/related_metrics.md](https://github.com/llm-jp/full-duplex-bench-ja/blob/main/docs/related_metrics.md) の 5 節にまとめています。
 
 `infer` は `combined.wav` があるクリップを飛ばすので、止まった取得は同じコマンドで続きから再開できます。
 アダプタの呼び出しが失敗したクリップ(通信や API のエラー)は、出力を書かずにログに 1 行残して次のクリップへ進みます。もう一度 `infer` を実行すると、そのクリップだけ取り直します。
