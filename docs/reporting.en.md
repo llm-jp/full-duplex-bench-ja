@@ -32,6 +32,27 @@ task and system: use `check-responses` for every clip. It is `null` for outputs 
 rebuild: when reporting such values, also state the timeline of the acquisition (`rebuilt` in `events.json`) and
 that the values come from a rebuild.
 
+### Showing values under two timelines
+
+Show the main values under `playout`. When readers should be able to compare with values up to 0.2.0
+(`legacy`), put the `legacy` values next to them as a reference column.
+
+| System | `playout` | 95 % interval | Reference: `legacy` | 95 % interval |
+|--------|----------:|---------------|--------------------:|---------------|
+| A | 0.62 | [0.58, 0.66] | 0.55 | [0.51, 0.59] |
+| B | 0.70 | [0.66, 0.74] | 0.68 | [0.64, 0.72] |
+
+The numbers are an example.
+
+- Tell the main column from the reference column in the table header. Write the rank order and the statements
+  from the main column.
+- State how the reference values were made: the same acquisitions laid out again with `rebuild-timeline`, or
+  acquired again with `timeline: legacy`. The two mean different things (values from a rebuild show what the
+  timeline rule alone changes for the same responses).
+- If a pair gets different statements under the two timelines, name the pair and give both statements.
+- Compare with values of other reports column by column under the same timeline. Only the reference column
+  can be compared with values published up to 0.2.0.
+
 ## 2. Number of acquisitions and what can be said
 
 | Acquisitions | Can be said | Cannot be said |

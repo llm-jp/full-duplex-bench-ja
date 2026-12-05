@@ -1138,6 +1138,7 @@ WhisperX BSD-2-Clause)であれば、採点結果の利用に商用・非商用�
   - `rebuild-timeline`(新規): 受信の記録(`events.json` / `received.wav`)から、応答を取り直さずに別の時間軸(`playout` / `legacy`)で配置し直し、
     別のシステム(`<元の名前>_legacy` など)として元の出力の隣に書く。元の出力と採点の値は変わらない。
   - `fdbja --version`(新規)。結果を報告するときに書く項目の一覧を `docs/reporting.md` に追加。
+    2 つの時間軸の値を示すときの書き方(`playout` を主、`legacy` を参考の列)も `docs/reporting.md` に記載。
     録音が無くても `compare-runs` を試せるように、合成の値の `results.json` を作る例を `examples/compare_runs/` に追加。
   - 文書: 「Full-Duplex-Bench v1 / v1.5 との対応」を追加(課題の対応、Pause Handling と Smooth Turn-Taking の判定のルールの違い、Backchanneling の値の違い)。
     TOR の説明を「同じ定義」から「同じ考え方の指標(しきい値と見る範囲は違う)」に直した。採点の値は変わらない。
