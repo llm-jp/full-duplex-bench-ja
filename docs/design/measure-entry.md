@@ -108,8 +108,8 @@ FDB-JA のベンチマークは、固定の評価セット(話者 A の音声と
 `signature` は sacreBLEU の署名にならい、「同じ署名なら同じ手順」と言える範囲だけを入れる。例:
 
 ```
-fdbja:0.2.0|measure|vad:energy(p56)|events:default|profile:none|target:listener-judgement|ch:user=0,sys=1
-fdbja:0.2.0|measure|vad:energy(p56;margin_db=12.0)|events:custom(turn_min_seconds=4.0)|profile:ja-strangers-chat-video_call@06dde326|target:both|ch:user=1,sys=0
+fdbja:0.3.0|measure|vad:energy(p56)|events:default|profile:none|target:listener-judgement|ch:user=0,sys=1
+fdbja:0.3.0|measure|vad:energy(p56;margin_db=12.0)|events:custom(turn_min_seconds=4.0)|profile:ja-strangers-chat-video_call@06dde326|target:both|ch:user=1,sys=0
 ```
 
 `conditions` は署名に入れない(自由記述で、手順ではなく対象の説明だから)。出力には必ず残る。

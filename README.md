@@ -217,7 +217,7 @@ print(m.stats["turn_end"]["latency_median"], m.signature)    # numpy 配列な�
   取り違えないよう、キー名も `results.json` とは別にしてあります。
 - ポーズの中の「短い発声 / 長い発声」は**長さだけで判定**しています。相槌かどうか、ターンを取ったかどうかは見ていません。
 - 数値には出力の `signature`(バージョン・検出の設定・プロファイル・スコアの対象・チャネルの割り当てを 1 行にしたもの。例:
-  `fdbja:0.2.0|measure|vad:energy(p56)|events:default|profile:none|target:listener-judgement|ch:user=0,sys=1`)と、録音の条件を添えて報告してください。
+  `fdbja:0.3.0|measure|vad:energy(p56)|events:default|profile:none|target:listener-judgement|ch:user=0,sys=1`)と、録音の条件を添えて報告してください。
   録音の条件は `--condition key=value` で出力に残せます(モデル、声、プロンプト、回線など。key は自由)。
   プロンプトの中身を出したくないときは `--condition-file prompt=prompt.txt` でハッシュだけを記録できます。
 - 閾値は `--set turn_min_seconds=4`(Python では `config={"turn_min_seconds": 4}`)のように変えられ、変えた項目は `signature` に出ます。
@@ -1129,7 +1129,7 @@ WhisperX BSD-2-Clause)であれば、採点結果の利用に商用・非商用�
 
 ## バージョン / 変更履歴
 
-- **未リリース** — アダプタ間の公平性の修正(「既知の限界」の 4〜6)、`analyze-profile` の Pause の内訳、取得した応答の点検。掲載値は変えていない(修正後のアダプタでの応答の取り直しはこれから)。
+- **0.3.0(2026-12-06)** — アダプタ間の公平性の修正(「既知の限界」の 4〜6)、取得した応答の点検(`check-responses`)、取得の繰り返しからシステムの差を判定する `compare-runs`、応答を別の時間軸で配置し直す `rebuild-timeline`、対話の条件ごとに測る `measure-contexts`、`analyze-profile` の Pause の内訳。`score-offline` の要約の値の定義は変えていない。既定の変更は、ストリーミングのアダプタの応答の時間軸を `playout` にした 1 点(`infer` の出力は 0.2.0 と同じにならない。0.2.0 で公開した値を再現するときは `timeline: legacy` を指定する)。掲載値は変えていない(0.2.0 までの時間軸で取得した応答のまま)。
   - `compare-runs`(新規): 同じクリップで応答の取得を繰り返した `results.json` を並べて受け取り、システムの値とシステムどうしの差を区間つきで出す。
     区間は、クリップの bootstrap と、取得 × クリップの分散成分による区間の広いほう。差は全部の組について同時に成り立つ水準(Bonferroni)で、
     `different` / `equivalent` / `undetermined` の 3 通りに判定する(`--margin` は必須)。取得の回数を決めるための、区間の半幅の見込みも出す。採点の値は変わらない。

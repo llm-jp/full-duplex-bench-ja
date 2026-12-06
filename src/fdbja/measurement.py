@@ -843,7 +843,7 @@ def signature(cfg: MeasureConfig = DEFAULT_MEASURE,
     """One-line statement of how the numbers were made, to be quoted with
     them (in the manner of sacreBLEU signatures)::
 
-        fdbja:0.2.0|measure|vad:energy(p56)|events:default|profile:none|target:listener-judgement|ch:user=0,sys=1
+        fdbja:0.3.0|measure|vad:energy(p56)|events:default|profile:none|target:listener-judgement|ch:user=0,sys=1
 
     Settings that differ from the defaults are spelled out, e.g.
     ``vad:energy(p56;margin_db=12.0)`` or ``events:custom(turn_min_seconds=4.0)``.
