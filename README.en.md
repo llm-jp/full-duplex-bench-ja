@@ -213,7 +213,7 @@ and the share of time both are voiced; and each speaker's share of speaking time
   not examined.
 - Report the numbers with the `signature` of the output (version, detection settings, profile, scored target
   and channel assignment in one line, e.g.
-  `fdbja:0.2.0|measure|vad:energy(p56)|events:default|profile:none|target:listener-judgement|ch:user=0,sys=1`)
+  `fdbja:0.3.0|measure|vad:energy(p56)|events:default|profile:none|target:listener-judgement|ch:user=0,sys=1`)
   and the recording conditions, which `--condition key=value` copies to the output (model, voice, prompt,
   network, ...; any key). `--condition-file prompt=prompt.txt` records only a hash of the file.
 - Thresholds are changed with `--set turn_min_seconds=4` (`config={"turn_min_seconds": 4}` in Python) and then
