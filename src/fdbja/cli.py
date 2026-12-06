@@ -13,6 +13,12 @@ Config-driven evaluation. Pipeline:
     leaderboard  : rank a summary.json like the leaderboard page, optionally
                    next to the published rows (--reference)
     analyze-profile: per-system turn-taking profile + event-level report
+    rebuild-timeline: lay out recorded responses again under another timeline
+                   (from the reception records, without calling the model) and
+                   write them as a new system
+    compare-runs : systems compared over repeated acquisitions of the same
+                   clips (one results.json each): values, pairwise differences
+                   with intervals, different / equivalent / undetermined
 
 Outside the benchmark (no config, no transcript, numpy + soundfile only):
 
@@ -40,12 +46,14 @@ from __future__ import annotations
 import argparse
 import sys
 
+from fdbja import __version__
 from fdbja.config import Config
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="fdbja",
                                      description="Full-Duplex-Bench-JA toolkit")
+    parser.add_argument("--version", action="version", version=f"fdbja {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("reconstruct",
@@ -160,6 +168,23 @@ def main(argv=None) -> int:
                         "(vap_cache/<stem>/) to read (default: the only one present)")
 
     p = sub.add_parser(
+        "rebuild-timeline",
+        help="lay out recorded responses again under another timeline, from events.json "
+             "and received.wav and without calling the model, and write them as a new "
+             "system (<name><suffix>) next to the source")
+    p.add_argument("--config", required=True)
+    p.add_argument("--timeline", required=True, choices=("playout", "legacy"),
+                   help="the timeline to rebuild under (legacy: the layout the adapter "
+                        "of each record used up to 0.2.0)")
+    p.add_argument("--model", nargs="+", default=None,
+                   help="only these models (default: every model except the trivial "
+                        "baselines)")
+    p.add_argument("--task", nargs="+", default=None, help="only these tasks")
+    p.add_argument("--suffix", default=None,
+                   help="added to the model name for the rebuilt system "
+                        "(default: _<timeline>)")
+
+    p = sub.add_parser(
         "check-responses",
         help="check the files written by infer before scoring: missing or empty "
              "outputs, listening that ended early, stalled streams, discarded audio, "
@@ -193,6 +218,36 @@ def main(argv=None) -> int:
                    help="'silent' when Smooth TT no-response share >= this")
     p.add_argument("--slow-onset", type=float, default=1.0,
                    help="'slow' when the median Smooth TT onset (s) >= this")
+
+    p = sub.add_parser(
+        "compare-runs",
+        help="compare systems over repeated acquisitions of the same clips: the value of "
+             "each system, the difference of every pair with an interval, and "
+             "different / equivalent / undetermined")
+    p.add_argument("results", nargs="+",
+                   help="results.json of score-offline, one per acquisition")
+    p.add_argument("--margin", type=float, required=True,
+                   help="largest difference treated as none, in the unit of the value "
+                        "(decide it before looking at the results)")
+    p.add_argument("--out", default=None, help="output directory")
+    p.add_argument("--task", default="pause", help="task of the events (default: pause)")
+    p.add_argument("--value", default="pause_response",
+                   help="event-level value to average (default: pause_response, "
+                        "no response + interrupt)")
+    p.add_argument("--model", nargs="+", default=None, help="only these systems")
+    p.add_argument("--level", type=float, default=0.95, help="confidence level")
+    p.add_argument("--bootstrap", type=int, default=10000, help="bootstrap replicates")
+    p.add_argument("--permutations", type=int, default=10000,
+                   help="shuffles for the check of the variation between acquisitions")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--no-correction", action="store_true",
+                   help="do not widen the pair intervals for the number of pairs")
+    p.add_argument("--common-clips", action="store_true",
+                   help="use only the clips for which every system has the same number "
+                        "of events in every acquisition")
+    p.add_argument("--project", type=int, nargs="*", default=None, metavar="K",
+                   help="numbers of acquisitions for which the half-width of each "
+                        "difference is projected (default: 3 5 8 12 20; none to skip)")
 
     p = sub.add_parser(
         "measure",
@@ -378,12 +433,41 @@ def main(argv=None) -> int:
                             records_only=args.records_only)
         return 1 if args.strict and summary["errors"] else 0
 
+    if args.command == "rebuild-timeline":
+        from fdbja import rebuild
+        try:
+            done = rebuild.run(Config.load(args.config), args.timeline, models=args.model,
+                               tasks=args.task, suffix=args.suffix)
+        except ValueError as e:
+            print(f"[fdbja] {e}", file=sys.stderr)
+            return 2
+        return 1 if done["errors"] or not (done["written"] or done["existing"]) else 0
+
     if args.command == "analyze-profile":
         from fdbja.turn_profile import run as run_profile
         run_profile(args.results, args.out, models=args.model,
                     takeover_hi=args.takeover_hi, no_response_hi=args.no_response_hi,
                     slow_onset=args.slow_onset, barge_in_hi=args.barge_in_hi,
                     no_reaction_hi=args.no_reaction_hi)
+        return 0
+
+    if args.command == "compare-runs":
+        from fdbja import repeated
+        try:
+            report = repeated.run(
+                args.results, args.margin, out_dir=args.out, task=args.task,
+                value=args.value, models=args.model, level=args.level,
+                n_boot=args.bootstrap, n_perm=args.permutations, seed=args.seed,
+                correction="none" if args.no_correction else "bonferroni",
+                project=repeated.PROJECT if args.project is None else args.project,
+                common_clips=args.common_clips)
+        except (OSError, ValueError) as e:
+            print(f"fdbja compare-runs: {e}", file=sys.stderr)
+            return 2
+        print(repeated.format_report(report))
+        if args.out:
+            print(f"[fdbja] wrote {args.out}/compare_runs.json and compare_runs.md",
+                  file=sys.stderr)
         return 0
 
     if args.command == "analyze-pause":

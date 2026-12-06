@@ -644,3 +644,26 @@ def test_record_says_which_version_recorded_it_and_when():
     record = tl.record("playout", "playout")
     assert record["fdbja"] == fdbja.__version__
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", record["recorded_at"])
+
+
+# --- the 0.2.0 layouts that rebuild-timeline uses -------------------------------
+
+def test_legacy_table_is_what_the_adapters_do_under_timeline_legacy(monkeypatch):
+    """``LEGACY_LAYOUT`` (used to rebuild a recorded clip under ``legacy``)
+    gives the rule and the cut that an acquisition under ``legacy`` records."""
+    from fdbja.rebuild import target_layout
+
+    records = {}
+    resp, _ = _run_realtime(monkeypatch, _realtime_script(), timeline="legacy")
+    records["openai_realtime"] = resp.events
+    resp, _ = _run_gemini(monkeypatch, _gemini_script(), timeline="legacy")
+    records["gemini_live"] = resp.events
+    resp, _ = _run_moshi(monkeypatch, FRAME_TIMES, timeline="legacy")
+    records["moshi_ws"] = resp.events
+    assert set(records) == set(tlm.LEGACY_LAYOUT)
+    for name, rec in records.items():
+        assert rec["adapter"] == name
+        assert target_layout(rec, "legacy") == (rec["rule"], rec.get("max_samples")), name
+        assert target_layout(rec, "playout") == ("playout", None)
+    assert records["openai_realtime"]["max_samples"] > 0     # the only one that is cut
+    assert target_layout({"adapter": "my_adapter"}, "legacy") is None

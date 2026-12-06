@@ -320,3 +320,41 @@ def test_version_and_day_of_recording_are_reported(tmp_path):
     assert systems["changed"]["recorded"] == "2026-12-01..2026-12-20"
     report = (tmp_path / "check" / "response_check.md").read_text(encoding="utf-8")
     assert "| same | pause | 0.3.0 | 2026-12-01 |" in report
+
+
+# --- the rule kept with the scores ---------------------------------------------
+
+def test_recorded_timeline_is_the_rule_when_the_record_rebuilds_the_scored_audio(tmp_path):
+    tl = ResponseTimeline(SR, adapter="x")
+    tl.add_audio(0.1, _tone(0.5), item="a")
+    combined = tmp_path / "c" / "combined.wav"
+    _save(combined, tl, end=2.4)
+    assert rc.recorded_timeline(str(combined)) == "playout"
+    legacy = tmp_path / "l" / "combined.wav"
+    _save(legacy, tl, rule="concat")
+    assert rc.recorded_timeline(str(legacy)) == "concat"
+
+
+def test_recorded_timeline_says_when_the_scored_audio_is_not_what_the_record_gives(tmp_path):
+    tl = ResponseTimeline(SR)
+    tl.add_audio(0.1, _tone(0.5), item="a")
+    combined = tmp_path / "c" / "combined.wav"
+    _save(combined, tl)
+    d = combined.parent
+    # the response channel rebuilt by hand under another rule, the record left as it was
+    audio, _ = sf.read(str(combined), dtype="int16", always_2d=True)
+    audio[:, 1] = np.roll(audio[:, 1], -2400)
+    sf.write(str(combined), audio, SR, subtype="PCM_16")
+    assert rc.recorded_timeline(str(combined)) == f"playout ({rc.DIFFERS})"
+    # without the received audio the comparison cannot be made
+    os.remove(d / "received.wav")
+    assert rc.recorded_timeline(str(combined)) == f"playout ({rc.NOT_CHECKED})"
+
+
+def test_recorded_timeline_without_a_record_and_with_an_unreadable_one(tmp_path):
+    resp = DialogueResponse(np.zeros(SR, dtype=np.float32), np.zeros(SR, dtype=np.float32), SR)
+    combined = tmp_path / "c" / "combined.wav"
+    _write_outputs(str(combined), resp, sf)
+    assert rc.recorded_timeline(str(combined)) is None
+    (combined.parent / "events.json").write_text('{"format": "something else"}')
+    assert rc.recorded_timeline(str(combined)).startswith("unknown")

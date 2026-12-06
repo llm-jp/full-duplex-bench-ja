@@ -422,10 +422,12 @@ export VAP_REALTIME_ROOT=$(cd ../VAP-Realtime && pwd)
 uv run fdbja reconstruct --config configs/default.yaml           # LLM-jp-Zoom1 → 事象検出 → 20 秒クリップ + manifest
 uv run fdbja infer --config configs/default.yaml [--limit N]     # 話者 A の音声をモデルに流し応答を録る
 uv run fdbja check-responses --config configs/default.yaml --out results/response_check [--strict]   # 取得した応答の点検(時間軸のルールの不一致、途中で終わった受信、空の出力など)
+uv run fdbja rebuild-timeline --config configs/default.yaml --timeline legacy [--model NAME] [--task T] [--suffix S]   # 受信の記録から、応答を取り直さずに別の時間軸で配置し直し、別のシステムとして書く
 uv run fdbja transcribe --config configs/default.yaml [--model NAME] [--task T] [--backend B]   # 応答を ASR して jchat を書く
 uv run fdbja score-offline --config configs/default.yaml [--limit N] [--model NAME]   # TOR と Pause の無反応 + 割り込み(有効にした場合は VAP-distance も)を採点し results.json / summary.json / summary.csv を出力
 uv run fdbja leaderboard --results results/summary.json [--reference docs/results.json]   # リーダーボードと同じ課題ごとの順位(Pause は無反応 + 割り込み、Smooth TT は TOR)で表示。採点条件が違えば警告
 uv run fdbja analyze-profile --results results/results.json --out results/profile   # システムごとの傾向(黙る / 被せる / 遅い)と事象単位のレポート
+uv run fdbja compare-runs run1/results.json run2/results.json run3/results.json --margin 0.1 --out results/compare   # 同じクリップで応答の取得を繰り返した結果から、システムの差を区間つきで判定(差あり / 同等 / 判定できない)
 uv run fdbja analyze-pause --eval-dir data/eval --out results/pause_gap   # Pause をギャップ長別に再集計(bootstrap CI 付き)
 uv run fdbja sample-human-eval --config configs/default.yaml --out ./human_eval   # 人手評価バンドル(Web UI 込み)
 uv run fdbja analyze-human-eval --responses <dir> --bundle ./human_eval --out <dir>   # 回収した回答の集計と自動指標との照合
@@ -444,7 +446,7 @@ uv run fdbja measure-contexts chat=<dir> task=<dir> --profile chat=chat.json --p
 
 | ファイル | 中身 |
 |---------|------|
-| `results.json` | `summary`(タスク × システム)、採点条件、`events`(事象 × システムの判定。事象の時刻 `t_start` / `t_end`、判定窓の近くのシステムの発話 `sys_segments` = `[開始, 終了, 文字数]` を含む) |
+| `results.json` | `summary`(タスク × システム)、採点条件(応答の時間軸のルール `timeline_by_model` を含む)、`events`(事象 × システムの判定。事象の時刻 `t_start` / `t_end`、判定窓の近くのシステムの発話 `sys_segments` = `[開始, 終了, 文字数]` を含む) |
 | `summary.json` | `results.json` から `events` を除いたもの。`docs/results.json` と同じ形 |
 | `summary.csv` | `summary` を 1 行 1 システム × タスクに展開したもの(区間は `*_low` / `*_high`、採点条件を各行に付記) |
 
@@ -490,6 +492,103 @@ Pause の傾向と散布図の横軸は、聴取実験で確認した指標(無�
   (`metrics.pause_response.reaction_text_margin_seconds`、既定 0.2 秒)を 0〜0.3 秒で動かすと、内訳が 10 ポイント以上変わるシステムがありました。
 - 短い反応が少ないシステムでは割合が安定しません。`profile.md` には件数を併記しています。
 - 測っているのは、ポーズの中の短い反応だけです。相手が話している最中の相槌(Backchanneling 課題)は含みません。
+
+### 取得を繰り返してシステムを比べる(`compare-runs`)
+
+音声対話システムは、同じクリップでも取得のたびに違う応答を返します(サンプリング、ストリーミングのタイミング、サーバの負荷)。
+1 回の取得から出した値は、その 1 回ぶんの値です。1 回の取得で付けた順位は、取り直すと入れ替わることがあります。
+`compare-runs` は、同じクリップで応答の取得を繰り返し、取得ごとに `score-offline` で採点した `results.json` を並べて受け取り、
+システムの値と、システムどうしの差を区間つきで出します。
+
+```bash
+# 取得ごとに infer → transcribe → score-offline を行い、output.dir を分けておく
+uv run fdbja compare-runs run1/results.json run2/results.json run3/results.json \
+  --margin 0.1 --out results/compare
+```
+
+既定では Pause の順位に使う指標(無反応 + 割り込み。`--task pause --value pause_response`)を比べます。
+`--value` には `results.json` の `events` にある事象ごとの値のキーを指定できます(例: `--task smooth_tt --value TO`、`--value no_response`)。
+平均で比べられる値が対象です(応答の遅れの中央値には使えません)。
+
+録音が無くても、合成した値でコマンドと出力を確かめられます(数値に意味はありません)。
+
+```bash
+uv run python examples/compare_runs/make_example.py --out data/compare_example   # 3 システム × 5 回の取得 × 200 クリップ
+uv run fdbja compare-runs data/compare_example/run*/results.json --margin 0.1
+```
+
+出力は標準出力の表と、`--out` のディレクトリの `compare_runs.json` / `compare_runs.md` です。
+
+| 出力 | 内容 |
+|-----|------|
+| システムの値 | 取得ごとの事象の平均を、取得について平均したもの。取得ごとの値と区間を併記 |
+| システムの差 | すべての組の差と区間。区間は、全部の組について同時に成り立つ水準に広げる(Bonferroni。組が 6 つなら 1 組あたり 99.17 %) |
+| 判定 | `different`(差あり)= 区間が 0 を含まない(区間が ±`--margin` の中にあっても差あり) / `equivalent`(同等)= 区間が 0 を含み、±`--margin` の中に収まる / `undetermined`(判定できない)= どちらでもない / `-` = 判定を出さない(下の注意) |
+| 取得の間の違い | 取得ごとの値の標準偏差と、クリップごとに取得の順を入れ替えたときの標準偏差、その p 値(取得の間の違いが、クリップごとのばらつきで説明できる範囲かどうか) |
+| 取得を増やしたときの見込み | 差の区間(下の 2)の半幅が、取得を 3 / 5 / 8 / 12 / 20 回にするとどこまで狭くなるかの見込み。いまの回数での半幅(`now`)と、取得をいくら増やしても残る幅(`limit`)を併記。回数は `--project` で変えられる |
+
+区間には 2 つのばらつきが入ります。
+
+1. **クリップの選び方**(`clip`): クリップを単位とする bootstrap(百分位)。1 つのクリップの事象はまとめて引き、すべてのシステムと取得で同じクリップを引くので、
+   システムどうしの比較はクリップで対応づけたものになります。手元の取得は固定したものとして扱います。
+2. **取得とクリップの両方**(`acquisition_and_clip`): 取得とクリップを交差した変量効果とみなし、取得 × クリップの表の平均平方から平均の分散を見積もります。
+   分散を、取得の平均平方で見積もる部分(自由度は取得の数 K − 1)と、クリップの平均平方で見積もる部分(自由度はクリップの数 C − 1)に分け、
+   それぞれに自分の自由度の t 分布の分位点を掛けてから合わせます。取得が 2 回以上あり、どの取得にも同じ事象があるときに使えます。
+
+   ```
+   半幅 = sqrt( ( t(K−1)² × MS取得 + t(C−1)² × (MSクリップ − MS残差) ) / (K × C) )
+   ```
+
+   取得(またはクリップ)の平均平方が残差の平均平方を下回ったときは、残差の平均平方で置き換えます。
+   「取得の間の違いは 0 と見積もられた」ことを「違いが無い」とは扱わない、ということです。
+   全体に 1 つの分位点(Satterthwaite の近似の自由度)を使う方法は、取得が少ないときに名目の水準を下回ります。
+   合成データ(取得 2〜12 回、クリップ 60 / 200、取得の間の違いと残差の大きさを変えた 120 条件)では、
+   取得 2 回のとき 95 % の区間の被覆率が 87.1 %、6 組を同時に見る水準(1 組あたり 99.17 %)で 91.5 % まで下がりました。
+   成分ごとの分位点では、同じ 120 条件のいちばん低い値が 94.7 %(95 %)と 98.8 %(99.17 %)でした
+   (1 条件 4,000 表の値。その条件を 40,000 表でやり直すと 95.1 % と 99.3 %)。
+   代わりに区間は広くなります。1 つの分位点を使う方法に対する半幅の比は、99.17 % の水準で、
+   取得 12 回なら 1.00〜1.07、8 回なら 1.01〜1.11、5 回なら 1.03〜1.29、3 回なら 1.07〜2.25、2 回なら 1.16〜12.8 です。
+   上の 120 条件は正規分布の値です。クリップの値が 0 / 1 の結果 2 つの和(無反応 + 割り込みと同じ形)の合成データ 30 条件でも、
+   成分ごとの分位点の被覆率のいちばん低い値は 95.1 %(95 %)と 99.2 %(99.17 %)でした。
+   条件と結果は `docs/design/compare_runs_coverage.py` と `docs/design/compare_runs_coverage.txt` にあります。
+
+報告する区間は、2 つのうち広いほうです(`interval_from` にどちらかを書きます)。取得とクリップを 1 つの bootstrap で独立に引き直す方法は使いません。
+残差の成分を 3 倍に見積もることが示されているためです(A. B. Owen, "The pigeonhole bootstrap", Annals of Applied Statistics 1(2), 386–411, 2007)。
+
+使うときの注意:
+
+- **`--margin` は結果を見る前に決めます。** 「この差までは同じとみなす」という大きさで、データから決まるものではありません。値の単位は指標の単位です
+  (無反応 + 割り込みは 0〜2)。あとから動かすと、判定を選べてしまいます。
+- **`undetermined` は「差が無い」ではありません。** 取得の回数かクリップの数が足りず、差があるとも同等とも言えない、という結果です。
+- **取得の回数も先に決めます。** 結果を見ながら取得を足していくと、区間の水準が保てません。
+  回数を決めるには、少ない回数(2〜3 回)の試しの取得に `compare-runs` をかけ、「取得を増やしたときの見込み」の表を見ます。
+  見込みの半幅が `--margin` を下回る回数が目安です。`limit` が `--margin` より大きい組は、取得を増やしても判定できないので、クリップを増やす必要があります。
+  試しの取得は回数を決めるためだけに使い、判定には新しく取った取得を使います。見込みは、試しの取得から見積もった分散成分に基づく計画用の値で、結果ではありません。
+- 取得が 1 回だけのときは、クリップの bootstrap だけを出し、取得の間の違いが区間に入っていないことを注意として表示します。
+- **取得が 2〜3 回のときは、区間がとても広くなります。** 取得の間の違いを 1〜2 の自由度でしか見積もれないためで(自由度 1 の t 分布の分位点は 95 % で 12.7、99.17 % で 76.4)、ほとんどの組が `undetermined` になります。
+  2〜3 回の取得は回数を決めるための試しと考え、判定には 5 回以上を目安にしてください。
+- 「取得を増やしたときの見込み」は、取得の間の違いが 0 と見積もられた組では、違いが無いものとして計算します(表の下に該当する組を表示)。
+  2〜3 回の取得ではそれを確かめられないので、その行はいちばん狭い場合の値として読んでください。
+- 取得によって事象の数がそろわないシステム(失敗したクリップがあるなど)は、取得とクリップの両方の区間を作れません。値にはクリップの bootstrap の区間を出し、
+  そのシステムを含む組には**判定を出しません**(`-`。注意を表示)。取得の間の違いが入っていない区間で「差あり」「同等」と言わないためです。
+  先に `check-responses` で取得を点検し、取り直すか、`--common-clips` でそろっているクリップだけにしてください。
+- どの取得にも、比べるシステムが全部入っている必要があります。クリップは取得の間で同じものを使います。
+- **システムの間でも、事象のあるクリップをそろえます。** あるシステムにだけ事象の無いクリップがあると、値と差が同じクリップの集合の上のものになりません(注意を表示)。
+  `--common-clips` を付けると、どのシステムについても、すべての取得で事象の数が同じクリップだけを使います(除いた数を表示)。
+- 差の区間は組の数だけ裾を狭く取るので、bootstrap の回数が足りないと区間の端が不安定になります。裾に入る回数が 10 を下回るときは、必要な `--bootstrap` の値を注意として表示します。
+- 入力の点検: 同じファイルを 2 度渡したとき、同じシステムを 2 度指定したとき、`score-offline` の `results.json` でないとき、事象のあるクリップが 1 つだけのときは、エラーで止まります。
+  `--margin` が正の有限の数でないとき、事象の値が数でないとき(文字列や真偽値)も、エラーで止まります。
+  NaN と無限大の事象は除き、数を表示します。次の場合は注意を表示します: すべてのクリップで値が同じ取得の組がある(同じ結果を別の名前で渡していないか)、
+  すべての取得のすべてのクリップで値が同じシステムの組がある(同じ応答を 2 つの名前で採点していないか)、
+  1 つの取得の中にシステム・クリップ・事象の番号が同じ事象が 2 つ以上ある(結果を 2 度書き込んでいないか)、
+  取得によって採点の条件が違う(fdbja のバージョン、事象の境界、発話区間の決め方、ASR のバックエンドなど。同じバージョンと同じ config で採点し直してください)。
+  ASR と時間軸のルール(`timeline_by_model`)の違いは、比べる課題とシステムについてだけ見ます。時間軸のルールは、システムの間で違うときと、受信の記録のルールを採点した音声で確かめられなかったときにも注意を表示します。比べる値が使わない条件の違い(無反応と割り込みの値に対する ASR と VAP の設定)は、注意にせず `scoring.differing_not_used` に残します。
+  取得に共通の採点の条件は `compare_runs.json` の `scoring` に、`compare-runs` を実行した fdbja のバージョンは `toolkit_version` に残します。
+- 判定は、丸める前の区間で行います。`compare_runs.json` の数値は有効数字 6 桁です。表は小数 3 桁で、0.01 未満の値は有効数字 3 桁で出します。
+- サンプリングの seed を固定できるシステムでは、取得ごとに seed を変えます。同じ seed のままだと、取得の間の違いを小さく見積もります。
+- 区間が表すのは、この評価セットのクリップと、この条件での取得についてのばらつきです。別のコーパスや別の日の API の挙動までは含みません。
+
+結果を論文や報告に載せるときに書く項目は [docs/reporting.md](https://github.com/llm-jp/full-duplex-bench-ja/blob/main/docs/reporting.md) にまとめています。
 
 ### ASR バックエンド
 
@@ -594,12 +693,43 @@ models:
 
 `infer` は `combined.wav` の隣に、受信の記録 `events.json`(チャンクごとの到着時刻とサンプル数、割り込みの通知の時刻、ターンの完了などのサーバのイベント、
 受信を終えた時刻と理由 `client.receive_end`。音声と文字は含まない)と、
-受信した音声を受信順につないだ `received.wav` を書きます。この 2 つがあれば、応答を取り直さずに別のルールの時間軸を作り直せます
-(`fdbja.adapters._timeline.timeline_from_record(record, received, rule)`、`rule` は `playout` / `arrival` / `concat`)。
-`legacy` で取得した録音にも通知の時刻は残るので、後から `playout` の時間軸を作れます(`openai_realtime` の `legacy` は `conversation.item.truncate` を送らないので、
-サーバ側の会話の状態は `playout` で取得した場合と同じにはなりません)。自作のアダプタは `DialogueResponse` の `events` / `received_audio` を返さなくても動きます。
+受信した音声を受信順につないだ `received.wav` を書きます。この 2 つがあれば、応答を取り直さずに別の時間軸で配置し直せます。
+自作のアダプタは `DialogueResponse` の `events` / `received_audio` を返さなくても動きます(その出力は配置し直せません)。
+
+```bash
+uv run fdbja rebuild-timeline --config configs/default.yaml --timeline legacy   # または --timeline playout
+```
+
+`rebuild-timeline` は、config の各システムの出力を指定した時間軸で配置し直し、別のシステムとして元の出力の隣に書きます
+(名前は `<元の名前>_legacy` / `<元の名前>_playout`。`--suffix` で変えられます。`--model` / `--task` で対象を絞れます)。
+モデルにも API にも接続せず、元の出力は書き換えません。すでにある出力は飛ばします。書き終えると、config の `models` に足す行を表示します。
+
+```yaml
+models:
+  - name: gpt_realtime_legacy
+    adapter: offline
+```
+
+この行を足してから `transcribe` と `score-offline` を実行すると、1 回の取得を 2 つの時間軸で採点した値が並び、
+`timeline_by_model` にそれぞれのルールが残ります。作り直した出力の `events.json` は、`timeline` が `legacy (rebuilt)` のようになり、
+元の時間軸とルールを `rebuilt` に持ちます。取得した日時と受信の記録は元のままです。
+
+`--timeline legacy` は、記録を書いたアダプタが 0.2.0 まで使っていた配置です(`moshi_ws` は受信順の連結、`gemini_live` / `openai_realtime` は到着時刻での配置で割り込みの通知を無視、
+`openai_realtime` は入力と後ろの無音の長さで応答を打ち切る)。同梱の 3 つ以外のアダプタの記録は、`--timeline playout` だけ作れます。
+
+配置し直して変わるのは、受信した音声を置く位置だけです。次の 2 点は、その時間軸で取得し直した結果と同じになりません。
+
+- クリップの長さは元のままです。末尾の無音の長さが、その時間軸で取得した出力と違うことがあります。
+- 取得したときのサーバとアダプタの動作は変わりません。`legacy` で取得した `gemini_live` は最初の `turn_complete` で受信を終え、時計を接続の前に始めています。
+  `legacy` で取得した `openai_realtime` は `conversation.item.truncate` を送っていないので、サーバ側の会話の状態が `playout` での取得と違います。
+  逆に、`playout` で取得した `gemini_live` の記録から作った `legacy` には、0.2.0 までのアダプタが受信しなかった 2 回目以降の応答も入ります。
+  `moshi_ws` は、取得のときの動作が時間軸の設定で変わりません。配置し直した出力は、同じ受信を `legacy` で取得した場合の出力と、末尾の無音を除いて同じです。
+
+このため、0.2.0 の掲載値をそのまま再現するには `timeline: legacy` で取得してください。`rebuild-timeline` は、同じ取得の中で時間軸のルールだけを替えたときの値の違いを見るためのものです。
+Python からは `fdbja.adapters._timeline.timeline_from_record(record, received, rule)`(`rule` は `playout` / `arrival` / `concat`)で同じ配置を得られます。
 
 時刻は、入力の最初のサンプルを送る時点を 0 とするクライアントの時計です。商用 API の応答の位置には通信の遅れが含まれます(実際のクライアントで聞こえる時刻)。
+ほかのベンチマークの公開コードがこの点をどう扱っているかは、[docs/related_metrics.md](https://github.com/llm-jp/full-duplex-bench-ja/blob/main/docs/related_metrics.md) の 5 節にまとめています。
 
 `infer` は `combined.wav` があるクリップを飛ばすので、止まった取得は同じコマンドで続きから再開できます。
 アダプタの呼び出しが失敗したクリップ(通信や API のエラー)は、出力を書かずにログに 1 行残して次のクリップへ進みます。もう一度 `infer` を実行すると、そのクリップだけ取り直します。
@@ -909,11 +1039,14 @@ src/fdbja/
   cli.py                    # fdbja コマンド(reconstruct | infer | transcribe | score-offline
                             #              | check-responses | leaderboard | analyze-pause | analyze-profile
                             #              | sample-human-eval | analyze-human-eval)
-                            #              | measure | make-profile)
+                            #              | measure | make-profile | measure-contexts | compare-runs
+                            #              | rebuild-timeline)
   config.py  runner.py  report.py  io_audio.py
   summary.py                # 95% 区間・応答の遅れ・採点条件(summary.json / summary.csv)
   turn_profile.py           # analyze-profile(システムの傾向と事象単位のレポート)
+  repeated.py               # compare-runs(取得を繰り返した結果からシステムの差を判定)
   response_check.py         # check-responses(infer の出力の点検)
+  rebuild.py                # rebuild-timeline(受信の記録から別の時間軸で配置し直す)
   measurement.py            # measure / make-profile(任意の 2 チャネル録音のタイミング統計、基準プロファイル)
   data/event_detection.py   # pause / smooth_tt / bc 検出器(jchat 入力)
   data/reconstruct.py       # コーパス → 評価クリップ + manifest
@@ -929,6 +1062,7 @@ src/fdbja/
 configs/default.yaml        # 評価設定(検出閾値・モデル一覧・レイアウト)
 examples/dummy/             # 合成コーパスの生成・音量ベースの代用 ASR・動作確認用 config(自前の対話の手順の config も)
 examples/adapters/          # 自作の ModelAdapter の最小例と config
+examples/compare_runs/      # compare-runs を試すための合成の results.json を作るスクリプト
 webui/                      # 人手評価用の静的 Web UI(依存ライブラリなし)
 docs/                       # リーダーボード(GitHub Pages)と設計メモ
 tests/                      # pytest(コアのみ、外部依存なし。合成コーパスでの通し試験を含む)
@@ -996,6 +1130,16 @@ WhisperX BSD-2-Clause)であれば、採点結果の利用に商用・非商用�
 ## バージョン / 変更履歴
 
 - **未リリース** — アダプタ間の公平性の修正(「既知の限界」の 4〜6)、`analyze-profile` の Pause の内訳、取得した応答の点検。掲載値は変えていない(修正後のアダプタでの応答の取り直しはこれから)。
+  - `compare-runs`(新規): 同じクリップで応答の取得を繰り返した `results.json` を並べて受け取り、システムの値とシステムどうしの差を区間つきで出す。
+    区間は、クリップの bootstrap と、取得 × クリップの分散成分による区間の広いほう。差は全部の組について同時に成り立つ水準(Bonferroni)で、
+    `different` / `equivalent` / `undetermined` の 3 通りに判定する(`--margin` は必須)。取得の回数を決めるための、区間の半幅の見込みも出す。採点の値は変わらない。
+  - `score-offline` が、採点した音声の時間軸のルールを `results.json` / `summary.json` の `timeline_by_model` に残す(課題とシステムごとに、最初に採点したクリップの受信の記録から。記録が無ければ `null`、記録から作り直した音声が採点した音声と違えばその旨)。
+    `compare-runs` は、取得の間やシステムの間でルールが違うときに注意を表示する。採点の値は変わらない。
+  - `rebuild-timeline`(新規): 受信の記録(`events.json` / `received.wav`)から、応答を取り直さずに別の時間軸(`playout` / `legacy`)で配置し直し、
+    別のシステム(`<元の名前>_legacy` など)として元の出力の隣に書く。元の出力と採点の値は変わらない。
+  - `fdbja --version`(新規)。結果を報告するときに書く項目の一覧を `docs/reporting.md` に追加。
+    2 つの時間軸の値を示すときの書き方(`playout` を主、`legacy` を参考の列)も `docs/reporting.md` に記載。
+    録音が無くても `compare-runs` を試せるように、合成の値の `results.json` を作る例を `examples/compare_runs/` に追加。
   - 文書: 「Full-Duplex-Bench v1 / v1.5 との対応」を追加(課題の対応、Pause Handling と Smooth Turn-Taking の判定のルールの違い、Backchanneling の値の違い)。
     TOR の説明を「同じ定義」から「同じ考え方の指標(しきい値と見る範囲は違う)」に直した。採点の値は変わらない。
   - `check-responses`(新規): `infer` の出力を採点の前に点検する。受信の記録を再生し、時間軸のルールの不一致、入力の途中で終わった受信、全クリップが空の出力、

@@ -259,6 +259,51 @@ def check_clip(combined_path: str, input_seconds: Optional[float] = None,
     return row
 
 
+#: notes that ``recorded_timeline`` adds to the rule
+NOT_CHECKED = "not checked against the scored audio"
+DIFFERS = "the scored audio differs from the record"
+
+
+def recorded_timeline(combined_path: str) -> Optional[str]:
+    """The timeline rule of one clip for the scoring conditions
+    (``timeline_by_model`` in ``results.json``).
+
+    ``None`` without a reception record (outputs placed by hand). The rule
+    alone (``playout`` / ``arrival`` / ``concat``) when the record and
+    ``received.wav`` rebuild the response channel of ``combined.wav``, which
+    is the audio that is scored. Otherwise the rule with a note: the files
+    needed for the comparison are missing, or the audio was rebuilt under
+    another rule without writing a new record."""
+    d = os.path.dirname(combined_path)
+    record_path = os.path.join(d, "events.json")
+    if not os.path.exists(record_path):
+        return None
+    try:
+        with open(record_path, encoding="utf-8") as f:
+            record = json.load(f)
+        if record.get("format") != RECORD_FORMAT or record["rule"] not in RULES:
+            raise ValueError("unknown format or rule")
+        rule = record["rule"]
+    except (ValueError, KeyError, TypeError, AttributeError, OSError):
+        return "unknown (events.json cannot be read)"
+    received_path = os.path.join(d, "received.wav")
+    if not (os.path.exists(received_path) and os.path.exists(combined_path)):
+        return f"{rule} ({NOT_CHECKED})"
+    import soundfile as sf
+
+    try:
+        scored, sr = sf.read(combined_path, dtype="int16", always_2d=True)
+        received, rsr = sf.read(received_path, dtype="int16")
+        if (sr != record["sample_rate"] or rsr != sr
+                or len(received) != record.get("received_samples")):
+            return f"{rule} ({NOT_CHECKED})"
+        channel = scored[:, min(1, scored.shape[1] - 1)]
+        same = _same_audio(timeline_from_record(record, received), channel)
+    except (RuntimeError, ValueError, KeyError, TypeError, OSError):
+        return f"{rule} ({NOT_CHECKED})"
+    return rule if same else f"{rule} ({DIFFERS})"
+
+
 def _level(finding: str) -> str:
     return FINDINGS[finding][0]
 

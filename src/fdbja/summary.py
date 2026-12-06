@@ -171,12 +171,15 @@ def read_asr_meta(asr_dir: str) -> Optional[Dict[str, Any]]:
 
 
 def scoring_conditions(config, asr_backends: Dict[str, Any],
-                       vap_path: Optional[str] = None) -> Dict[str, Any]:
+                       vap_path: Optional[str] = None,
+                       timelines: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Scoring conditions under the keys of ``docs/results.json``.
 
     ``asr_backends`` maps ``task/model`` to the backend recorded by
     ``transcribe`` (``asr_meta.json``), or ``None`` when the transcripts were
-    placed by hand.
+    placed by hand. ``timelines`` maps ``task/model`` to the timeline rule of
+    the scored audio (``response_check.recorded_timeline``), or ``None`` when
+    the outputs have no reception record.
     """
     from fdbja import __version__
 
@@ -200,6 +203,7 @@ def scoring_conditions(config, asr_backends: Dict[str, Any],
         "smooth_tt_roles": bool(roles.get("enabled", False)),
         "asr": asr,
         "asr_by_model": {k: v for k, v in sorted(asr_backends.items())},
+        "timeline_by_model": {k: v for k, v in sorted((timelines or {}).items())},
         "vap_checkpoint": vap,
         **_proposed_conditions(config),
         "ci": CI_NOTES[bootstrap_unit(config)],

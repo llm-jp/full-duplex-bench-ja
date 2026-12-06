@@ -437,7 +437,8 @@ Design and open questions: [docs/design/measure-contexts.md](docs/design/measure
 
 ### Outputs (`score-offline`, `analyze-profile`)
 
-`score-offline` writes `results.json` (summary, scoring conditions and per-event decisions, including the event
+`score-offline` writes `results.json` (summary, scoring conditions, among them the timeline rule of the scored
+audio per task and system under `timeline_by_model`, and per-event decisions, including the event
 times `t_start` / `t_end` and the system utterances near the judgement window, `sys_segments`), `summary.json`
 (the same without the events; the shape of `docs/results.json`) and `summary.csv` (one row per task x system,
 intervals split into `*_low` / `*_high`). The summary uses the keys of `docs/results.json`: `n` (events),
@@ -476,6 +477,124 @@ than 10 points for some systems. With few brief reactions the shares are unstabl
 count). It covers reactions inside pauses only, not backchannels while the other speaker is talking.
 `score-offline` stores the two character counts per Pause event (`reaction_chars`, `reaction_residual_chars`),
 not the transcript text.
+
+### Comparing systems over repeated acquisitions (`fdbja compare-runs`)
+
+A system that samples its output answers the same clip differently each time, so one acquisition does not tell
+whether a difference between two systems would survive a second one. `compare-runs` takes the `results.json` of
+several acquisitions of the same clips (each scored with `score-offline`) and reports the value of each system and
+the difference of every pair with an interval that covers both the choice of clips and the acquisition.
+
+```bash
+uv run fdbja compare-runs run1/results.json run2/results.json run3/results.json \
+    --margin 0.1 --out results/compare
+```
+
+The default compares the Pause ranking metric (no-reaction + barge-in; `--task pause --value pause_response`).
+`--value` takes any per-event key of `results.json` that is compared by its mean (for example
+`--task smooth_tt --value TO`); it does not apply to the median latency. The output is a table on standard output
+and `compare_runs.json` / `compare_runs.md` under `--out`.
+
+To try the command without recordings, write synthetic values first (the numbers mean nothing):
+
+```bash
+uv run python examples/compare_runs/make_example.py --out data/compare_example   # 3 systems x 5 acquisitions x 200 clips
+uv run fdbja compare-runs data/compare_example/run*/results.json --margin 0.1
+```
+
+| Output | Content |
+|---|---|
+| Value of each system | Mean over acquisitions of the per-acquisition event mean, with the per-acquisition values and an interval |
+| Difference of each pair | Difference and interval, widened so that all pairs hold at once (Bonferroni; 99.17 % per pair for six pairs) |
+| Statement | `different`: the interval excludes 0 (also when it lies inside ±`--margin`). `equivalent`: the interval includes 0 and lies inside ±`--margin`. `undetermined`: neither. `-`: no statement (see the notes) |
+| Acquisition effect | SD of the per-acquisition values, the SD when the acquisition labels are shuffled within each clip, and its p-value |
+| Projection | Half-width of the interval of each difference (the second one below) if the clips were acquired 3 / 5 / 8 / 12 / 20 times (`--project`), next to the same quantity at the present number (`now`) and the width that remains however many acquisitions are added (`limit`) |
+
+Two intervals are computed and the wider one is reported (`interval_from` says which):
+
+1. **Clips** (`clip`): a percentile bootstrap over clips. All events of a clip are drawn together and the same
+   clips are drawn for every system and acquisition, so the comparison is paired by clip. The acquisitions at hand
+   are treated as fixed.
+2. **Acquisitions and clips** (`acquisition_and_clip`): acquisitions and clips as crossed random effects. The
+   variance of the mean comes from the mean squares of the acquisition x clip table. It is split into the part
+   estimated by the mean square of the acquisitions (K − 1 degrees of freedom for K acquisitions) and the part
+   estimated by the mean square of the clips (C − 1 for C clips), and each part gets the t quantile of its own
+   degrees of freedom. Needs two or more acquisitions with the same events.
+
+   ```
+   half-width = sqrt( ( t(K−1)² × MS_acq + t(C−1)² × (MS_clip − MS_res) ) / (K × C) )
+   ```
+
+   A mean square of the acquisitions (or of the clips) that falls below the residual one is replaced by the
+   residual one: a variation between acquisitions estimated at 0 is not taken as no variation. One quantile for
+   the whole variance (Satterthwaite's degrees of freedom) undercovers with few acquisitions. On synthetic tables
+   (2 to 12 acquisitions, 60 or 200 clips, several sizes of the acquisition and residual variation; 120 settings)
+   its coverage fell to 87.1 % for a 95 % interval and to 91.5 % at the level used for six simultaneous pairs
+   (99.17 % per pair), both with two acquisitions. With a quantile per part the lowest coverage over the same 120
+   settings was 94.7 % (95 %) and 98.8 % (99.17 %), from 4,000 tables per setting; those settings run again with
+   40,000 tables gave 95.1 % and 99.3 %. The price is a wider interval. The half-width relative to the
+   one-quantile rule, at the 99.17 % level, is 1.00 to 1.07 with 12 acquisitions, 1.01 to 1.11 with 8, 1.03 to
+   1.29 with 5, 1.07 to 2.25 with 3, and 1.16 to 12.8 with 2. The 120 settings use normal values. On 30
+   settings whose clip values are the sum of two 0/1 outcomes (the form of no reaction + barge-in), the lowest
+   coverage with a quantile per part was 95.1 % (95 %) and 99.2 % (99.17 %). Settings and results:
+   `docs/design/compare_runs_coverage.py` and `docs/design/compare_runs_coverage.txt`.
+
+Resampling acquisitions and clips independently in one bootstrap is not used: it is known to overestimate the
+residual component by a factor of 3 (A. B. Owen, "The pigeonhole bootstrap", Annals of Applied Statistics 1(2),
+386–411, 2007).
+
+Notes:
+
+- **Choose `--margin` before looking at the results.** It is the size of a difference you regard as the same,
+  in the unit of the metric (no-reaction + barge-in ranges over 0-2). It does not come from the data.
+- **`undetermined` is not "no difference".** It means that the acquisitions or clips are too few to say either.
+- **Fix the number of acquisitions in advance.** Adding acquisitions while watching the result breaks the level of
+  the interval. To choose the number, run `compare-runs` on two or three pilot acquisitions and read the
+  projection: the number at which the projected half-width falls below `--margin` is a guide. A pair whose `limit`
+  exceeds `--margin` needs more clips, not more acquisitions. Use the pilot only for planning and judge on newly
+  acquired runs. The projection rests on components estimated from the pilot; it is a plan, not a result.
+- With one acquisition only the clip bootstrap is reported, with a warning that the acquisition is not in the
+  interval.
+- **With two or three acquisitions the interval is very wide.** The variation between acquisitions is then
+  estimated on one or two degrees of freedom (the t quantile on one degree of freedom is 12.7 at 95 % and 76.4
+  at 99.17 %), and most pairs come out `undetermined`. Treat two or three
+  acquisitions as a pilot for choosing the number, and plan on five or more for a statement.
+- The projection assumes no variation between acquisitions for the pairs where it is estimated at 0 (they are
+  listed under the table). Two or three acquisitions cannot establish that, so read those rows as the narrowest
+  case.
+- For a system whose number of events differs between acquisitions (failed clips, for example) the
+  acquisition x clip interval cannot be built. Its value gets the clip bootstrap interval and **no statement is
+  made** for its pairs (`-`, with a warning), so that an interval without the variation between acquisitions is
+  never the basis of `different` or `equivalent`. Run `check-responses` first, then acquire again or pass
+  `--common-clips`.
+- Every acquisition must contain all compared systems, on the same clips.
+- **The systems need events on the same clips as well.** If one system has no event on a clip, the values and
+  the differences are not on the same set of clips (a warning says so). `--common-clips` keeps only the clips
+  on which every system has the same number of events in every acquisition and reports how many were left out.
+- The pair intervals use narrower tails the more pairs there are, so too few bootstrap replicates make their
+  limits unstable. When fewer than 10 replicates fall beyond a limit, a warning gives the `--bootstrap` to use.
+- Input checks: the same file given twice, a system named twice, a file that is not a `results.json` of
+  `score-offline`, a single clip with events, a `--margin` that is not a positive finite number, or an event
+  value that is not a number (a string or a boolean) stop with an error. Events whose value is NaN or infinite
+  are left out and counted. Warnings are given for acquisitions with the same value on every clip (one result
+  given under two names?), systems with the same value on every clip in every acquisition (the same responses
+  scored under two names?), events that share system, clip and event index within one acquisition (a
+  result written twice?), and acquisitions scored under different conditions (fdbja version, event
+  boundaries, how system activity is detected, ASR backend and so on; score them again with one version and
+  one config). ASR backends and timeline rules (`timeline_by_model`) are compared for the compared task and
+  systems only. A warning is also given when the compared systems were recorded under different timeline rules,
+  or when the rule in the reception record was not confirmed on the scored audio. Conditions that the compared
+  value does not use (the ASR and VAP settings, for the no-reaction and barge-in values) give no warning when
+  they differ and are listed under `scoring.differing_not_used`. The scoring conditions shared by the acquisitions are kept under `scoring` in
+  `compare_runs.json`, and the fdbja version that ran `compare-runs` under `toolkit_version`.
+- The statement is decided on the interval before rounding. Numbers in `compare_runs.json` have six significant
+  digits. The tables show three decimals, and three significant digits for values below 0.01.
+- Where the sampling seed can be set, change it per acquisition. Reusing one seed understates the variation.
+- The interval describes the clips of this evaluation set and acquisitions under these conditions. It does not
+  cover another corpus or how an API behaves on another day.
+
+The items to state when the results go into a paper or a report are listed in
+[docs/reporting.en.md](https://github.com/llm-jp/full-duplex-bench-ja/blob/main/docs/reporting.en.md).
 
 ## What is evaluated
 
@@ -645,9 +764,53 @@ model entry in the config:
 `infer` writes, next to `combined.wav`, the event record `events.json` (arrival time and sample count of every
 chunk, time of every interruption notice and of other server events, and the time and reason listening
 stopped, `client.receive_end`; no audio, no text) and `received.wav`
-(the received audio joined in order). With these two files the timeline can be rebuilt under another rule
-without calling the model again (`fdbja.adapters._timeline.timeline_from_record`). Custom adapters work without
-returning `events` / `received_audio`.
+(the received audio joined in order). With these two files the responses can be laid out again under another
+timeline without calling the model again. Custom adapters work without returning `events` / `received_audio`
+(their outputs cannot be laid out again).
+
+```bash
+uv run fdbja rebuild-timeline --config configs/default.yaml --timeline legacy   # or --timeline playout
+```
+
+`rebuild-timeline` lays out the outputs of every system of the config under the given timeline and writes them
+as a new system next to the source (`<name>_legacy` / `<name>_playout`; `--suffix` changes the suffix, `--model`
+and `--task` restrict what is rebuilt). It does not call a model or an API, leaves the source outputs as they
+are and skips clips that are already there. At the end it prints the lines to add to `models` in the config:
+
+```yaml
+models:
+  - name: gpt_realtime_legacy
+    adapter: offline
+```
+
+With these lines, `transcribe` and `score-offline` give the values of one acquisition under both timelines side
+by side, and `timeline_by_model` holds the rule of each. The `events.json` of a rebuilt clip has
+`timeline: "legacy (rebuilt)"` and keeps the timeline and rule it came from under `rebuilt`; the time of
+recording and the events are those of the source.
+
+`--timeline legacy` is the layout the adapter of each record used up to 0.2.0 (`moshi_ws`: received frames joined
+in order; `gemini_live` / `openai_realtime`: chunks placed by arrival time, interruption notices ignored;
+`openai_realtime`: response cut at the length of the input plus the trailing silence). Records of other adapters
+can only be rebuilt with `--timeline playout`.
+
+A rebuild changes where the received audio lies, nothing else. Two things are not the same as in an acquisition
+under that timeline:
+
+- The clip keeps its length, so the silence at the end can differ from an acquisition under that timeline.
+- What the server and the adapter did during the acquisition stays as it was. A `gemini_live` acquisition under
+  `legacy` stopped receiving at the first `turn_complete` and started its clock before the session was open. An
+  `openai_realtime` acquisition under `legacy` sent no `conversation.item.truncate`, so the conversation state
+  on the server differs from an acquisition under `playout`. In the other direction, a `legacy` layout rebuilt
+  from a `playout` acquisition of `gemini_live` also contains the later responses that the adapter up to 0.2.0
+  did not receive. For `moshi_ws` the timeline setting does not change the acquisition: the rebuilt output is
+  what an acquisition under `legacy` writes for the same received frames, except for the silence at the end.
+
+To reproduce values published with 0.2.0 as they are, acquire with `timeline: legacy`. `rebuild-timeline` is for
+seeing how the values change when only the timeline rule changes inside one acquisition. From Python,
+`fdbja.adapters._timeline.timeline_from_record(record, received, rule)` (`rule`: `playout` / `arrival` /
+`concat`) gives the same layout.
+How the public code of other benchmarks handles the response timeline is summarised in section 5 of
+[docs/related_metrics.md](https://github.com/llm-jp/full-duplex-bench-ja/blob/main/docs/related_metrics.md) (in Japanese).
 
 `infer` skips clips that already have `combined.wav`, so a run that stopped continues with the same command. A clip
 whose adapter call fails (network or API error) gets no output and one line in the log, and the run goes on; running
