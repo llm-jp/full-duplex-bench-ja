@@ -14,7 +14,7 @@ Japanese: [reporting.md](reporting.md)
 | Tool | fdbja version used for scoring (the commit, for unreleased code) | `uv run fdbja --version`; `toolkit_version` in `results.json`. In `compare_runs.json` it is `scoring.shared.toolkit_version` (the top-level `toolkit_version` is the version that ran `compare-runs`) |
 | Evaluation set | corpus, task (Pause / Smooth TT), number of clips and of events, how event boundaries are set (`detection.boundaries`) | config; `boundaries` in `results.json` |
 | System | model ID (the model name for an API, the revision for weights), whether instructions or a system prompt were given, whether the server-side turn detection settings were changed from the default | config; `client.session` in `events.json` |
-| Acquisition | date of acquisition, number of acquisitions, how the seed was handled (changed per acquisition where it can be set), number of failed clips | output of `check-responses` |
+| Acquisition | date of acquisition, number of acquisitions, how the seed was handled (changed per acquisition where it can be set), number of failed clips, length of the silence sent after the input (when changed from the default) | output of `check-responses`; the length of the silence is in the config (`trailing_silence_s` / `silence_after_s`) |
 | Timeline | the `timeline` rule (`playout`, `legacy`, ...). Do not put values under different rules side by side | `timeline_by_model` in `results.json` (`playout` / `arrival` / `concat` per task and system); `check-responses` |
 | Transcription | when TOR is reported, the ASR backend and model, and how system activity is decided (`detection.system_activity`). The no-reaction and barge-in metric does not use transcripts | config; `asr` and `system_activity` in `results.json` |
 | Metric | which metric ranks the systems and which are shown for reference | "[What is evaluated](../README.en.md#what-is-evaluated)" |
@@ -48,7 +48,9 @@ The numbers are an example.
   from the main column.
 - State how the reference values were made: the same acquisitions laid out again with `rebuild-timeline`, or
   acquired again with `timeline: legacy`. The two mean different things (values from a rebuild show what the
-  timeline rule alone changes for the same responses).
+  timeline rule alone changes for the same responses). A rebuilt output keeps the length of the clip, so the
+  silence at the end can differ from an output acquired again. Values that use the transcript (TOR, for example)
+  can change slightly with this difference, so do not mix rebuilt values and values acquired again in one column.
 - If a pair gets different statements under the two timelines, name the pair and give both statements.
 - Compare with values of other reports column by column under the same timeline. Only the reference column
   can be compared with values published up to 0.2.0.

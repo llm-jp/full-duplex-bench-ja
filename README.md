@@ -673,6 +673,26 @@ detection:
 | `openai_realtime` | OpenAI Realtime プロトコル(GPT-Realtime、Grok Voice) | `.[realtime]` |
 | `silence` / `always_talk` | 自明なベースライン(常時沈黙 / 常時発話)。常時発話は初回に Open JTalk(声質 Mei、CC BY 3.0、帰属表示は [src/fdbja/assets/README.md](https://github.com/llm-jp/full-duplex-bench-ja/blob/main/src/fdbja/assets/README.md))で 60 秒の音声ループを生成してキャッシュ | 常時発話のみ `pyopenjtalk`(無い場合は `source_wav` を指定) |
 
+#### 入力のあとに送る無音
+
+ストリーミングのアダプタは、入力の音声を送り終えたあとも無音を送り続けて、応答を待ちます。長さは config のモデルの項目で変えられます。
+
+| アダプタ | 項目 | 既定 |
+|---------|------|-----:|
+| `moshi_ws` | `trailing_silence_s` | 3.0 秒 |
+| `gemini_live` / `openai_realtime` | `silence_after_s` | 5.0 秒 |
+
+```yaml
+models:
+  - name: jmoshi
+    adapter: moshi_ws
+    trailing_silence_s: 3.0   # 省略時は 3.0
+```
+
+出力のクリップは、入力の長さにこの無音を足した長さ以上になります(`timeline: legacy` の `moshi_ws` だけは、受信したフレームの長さで決まります)。
+この長さは、最後の事象のあとの応答をどこまで取得するかを決めます。また、末尾の無音の長さが違うと、同じ応答でも書き起こしが変わることがあります。
+値を比べる取得どうしでは同じ長さにして、既定から変えたときは値に添えて報告してください。
+
 #### 応答の時間軸(`timeline`)
 
 ストリーミングのアダプタ(`moshi_ws` / `gemini_live` / `openai_realtime`)は、受信した音声のチャンクを共通のルールで時間軸に置きます
@@ -720,10 +740,13 @@ models:
 配置し直して変わるのは、受信した音声を置く位置だけです。次の 2 点は、その時間軸で取得し直した結果と同じになりません。
 
 - クリップの長さは元のままです。末尾の無音の長さが、その時間軸で取得した出力と違うことがあります。
+  末尾の無音の長さが違うと、書き起こしの文字と単語の時刻が、クリップの途中でも変わることがあります。
+  このため、書き起こしを使う値(TOR など)は、配置し直した出力と、その時間軸で取得した出力とで少し違うことがあります。
 - 取得したときのサーバとアダプタの動作は変わりません。`legacy` で取得した `gemini_live` は最初の `turn_complete` で受信を終え、時計を接続の前に始めています。
   `legacy` で取得した `openai_realtime` は `conversation.item.truncate` を送っていないので、サーバ側の会話の状態が `playout` での取得と違います。
   逆に、`playout` で取得した `gemini_live` の記録から作った `legacy` には、0.2.0 までのアダプタが受信しなかった 2 回目以降の応答も入ります。
-  `moshi_ws` は、取得のときの動作が時間軸の設定で変わりません。配置し直した出力は、同じ受信を `legacy` で取得した場合の出力と、末尾の無音を除いて同じです。
+  `moshi_ws` は、取得のときの動作が時間軸の設定で変わりません。配置し直した出力は、同じ受信を `legacy` で取得した場合の出力と、末尾の無音を除いて同じです
+  (応答の音声は同じでも、上のとおり、書き起こしを使う値は同じになるとは限りません)。
 
 このため、0.2.0 の掲載値をそのまま再現するには `timeline: legacy` で取得してください。`rebuild-timeline` は、同じ取得の中で時間軸のルールだけを替えたときの値の違いを見るためのものです。
 Python からは `fdbja.adapters._timeline.timeline_from_record(record, received, rule)`(`rule` は `playout` / `arrival` / `concat`)で同じ配置を得られます。

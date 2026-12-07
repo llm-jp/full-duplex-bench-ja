@@ -13,7 +13,7 @@ fdbja で測った値を論文・報告・モデルカードに載せるとき�
 | ツール | 採点に使った fdbja のバージョン(リリース前のコードならコミット) | `uv run fdbja --version`、`results.json` の `toolkit_version`。`compare_runs.json` では `scoring.shared.toolkit_version`(最上位の `toolkit_version` は `compare-runs` を実行したバージョン) |
 | 評価セット | コーパス、課題(Pause / Smooth TT)、クリップの数と事象の数、事象の境界の決め方(`detection.boundaries`) | config、`results.json` の `boundaries` |
 | システム | モデルの ID(API ならモデル名、重みならリビジョン)、指示文やシステムプロンプトを与えたか、サーバ側の発話区間の検出の設定を既定から変えたか | config、`events.json` の `client.session` |
-| 取得 | 取得した日、取得の回数、seed の扱い(固定できるシステムでは取得ごとに変えたか)、失敗したクリップの数 | `check-responses` の出力 |
+| 取得 | 取得した日、取得の回数、seed の扱い(固定できるシステムでは取得ごとに変えたか)、失敗したクリップの数、入力のあとに送る無音の長さ(既定から変えたとき) | `check-responses` の出力。無音の長さは config(`trailing_silence_s` / `silence_after_s`) |
 | 時間軸 | `timeline` のルール(`playout` / `legacy` など)。ルールが違う値どうしは並べない | `results.json` の `timeline_by_model`(課題とシステムごとの `playout` / `arrival` / `concat`)、`check-responses` |
 | 書き起こし | TOR を報告するなら、ASR のバックエンドとモデル、発話区間の決め方(`detection.system_activity`)。無反応と割り込みの指標は書き起こしを使わない | config、`results.json` の `asr` と `system_activity` |
 | 指標 | 順位に使う指標と、参考として示す指標の区別 | 「[何を評価するか](../README.md#何を評価するか)」 |
@@ -42,6 +42,8 @@ fdbja で測った値を論文・報告・モデルカードに載せるとき�
 - 主の列と参考の列を、表の見出しで区別します。順位と判定は主の列で書きます。
 - 参考の列の値の作り方を書きます。同じ取得を `rebuild-timeline` で配置し直した値か、`timeline: legacy` で取得し直した値かで、意味が違います
   (配置し直した値は、同じ応答に対する時間軸のルールだけの違いを表します)。
+  配置し直した出力はクリップの長さが元のままなので、末尾の無音の長さが、取得し直した出力と違うことがあります。
+  書き起こしを使う値(TOR など)はこの違いで少し変わることがあるので、配置し直した値と取得し直した値を同じ列に混ぜません。
 - 2 つの時間軸で判定が違う組があれば、その組と両方の判定を書きます。
 - ほかの報告の値と比べるときは、同じ時間軸の列どうしで比べます。0.2.0 までの掲載値と比べられるのは参考の列だけです。
 
