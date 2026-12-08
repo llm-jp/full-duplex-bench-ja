@@ -50,7 +50,7 @@ The numbers are an example.
   acquired again with `timeline: legacy`. The two mean different things (values from a rebuild show what the
   timeline rule alone changes for the same responses). A rebuilt output keeps the length of the clip, so the
   silence at the end can differ from an output acquired again. Values that use the transcript (TOR, for example)
-  can change slightly with this difference, so do not mix rebuilt values and values acquired again in one column.
+  can change with this difference, so do not mix rebuilt values and values acquired again in one column.
 - If a pair gets different statements under the two timelines, name the pair and give both statements.
 - Compare with values of other reports column by column under the same timeline. Only the reference column
   can be compared with values published up to 0.2.0.

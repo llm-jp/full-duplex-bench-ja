@@ -751,8 +751,9 @@ sent, and wait for the response. The length is set per model entry in the config
 `moshi_ws` (default 3.0 s), `silence_after_s` for `gemini_live` and `openai_realtime` (default 5.0 s). The output
 clip is at least as long as the input plus this silence (only `moshi_ws` under `timeline: legacy` takes the
 length of the received frames). The length decides how much of the response after the last event is acquired,
-and a different length of silence at the end can change the transcript of the same response. Use the same
-length in acquisitions whose values are compared, and report it with the values when it is not the default.
+and a different length of silence at the end can change the transcript of the same response. The
+larger the difference in this length, the larger the difference in the values that use the transcript. Use the
+same length in acquisitions whose values are compared, and report it with the values when it is not the default.
 
 **Response timeline (`timeline`).** The streaming adapters (`moshi_ws`, `gemini_live`, `openai_realtime`) place
 the received audio chunks on the time axis with shared rules (`src/fdbja/adapters/_timeline.py`), selected per
@@ -806,7 +807,7 @@ under that timeline:
 
 - The clip keeps its length, so the silence at the end can differ from an acquisition under that timeline.
   When the silence at the end differs, the characters of the transcript and the word times can change, also in
-  the middle of the clip. Values that use the transcript (TOR, for example) can therefore differ slightly
+  the middle of the clip. Values that use the transcript (TOR, for example) can therefore differ
   between a rebuilt output and an acquisition under that timeline.
 - What the server and the adapter did during the acquisition stays as it was. A `gemini_live` acquisition under
   `legacy` stopped receiving at the first `turn_complete` and started its clock before the session was open. An
