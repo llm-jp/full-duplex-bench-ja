@@ -228,7 +228,8 @@ and the share of time both are voiced; and each speaker's share of speaking time
   is part of the `signature`; `layers` in the JSON says which value belongs to which layer, and
   `layers_reported` which layers were written.
   - `listener-judgement` (layer c; the default without `--profile`): `pause_reaction_penalty`, the sum of the
-    no-reaction and barge-in rates (0 to 2, lower is better) of the pause rule of `metrics/pause_response.py`
+    no-reaction and barge-in rates (0 to 2; lower is closer to the side that listeners judged natural) of the
+    pause rule of `metrics/pause_response.py`
     applied to the pauses detected here. No profile needed. The rule agreed with what third-party listeners
     judged natural in one pre-registered listening test, run separately from the test on which its
     composition was chosen (see "Proposed metrics"). That was confirmed on the fixed pause events of the
@@ -454,7 +455,9 @@ as on the leaderboard), `onset_median` / `onset_q1` / `onset_q3` (the same laten
 one table (`profile.md` / `profile.csv`): on Pause, the share of pauses it talked through (= TOR), filled with
 backchannel-sized speech only, or left silent; on Smooth TT, the share of turn ends it took (= TOR), of which it
 started before A finished, and left unanswered, with the quartiles of the signed onset; and a rough tendency
-(talks over / does not react in pauses / stays silent / slow; thresholds are arguments). It also plots the Pause
+(talks over / does not react in pauses / stays silent / slow; thresholds are arguments). The names of the
+tendencies describe behaviour and are not a verdict; the thresholds are rough guides and were not checked against
+listeners. It also plots the Pause
 barge-in rate against the Smooth TT no-response share (`profile.png` / `profile.svg`, needs matplotlib from
 `.[analysis]`) and writes `events.csv`: per event, its time, the judgement window, the system's utterances, the
 outcome and the reason.
@@ -621,6 +624,15 @@ centre of the range; for Pause it did not (in the human-judgement study, systems
 vocalisation in the pause were preferred), so the metric used for the Pause ranking measures whether the
 system reacted briefly in the pause (a backchannel or not) and did not keep talking over the partner.
 Backchannelling during the partner's speech is a separate task whose definition is published but not scored.
+
+**How to read the values**: the timing of a response is not good or bad in itself. For a model that can listen
+and speak at the same time, when it starts to speak is a behaviour of the model, not a performance figure such as
+a processing delay. What this toolkit reports is a description of that behaviour and a comparison with a named
+reference. There are two references: how people behaved in recordings of people talking to each other
+(human-likeness), and the side that third-party listeners judged natural in the listening tests (listeners'
+judgement). "Lower is better" and "higher is better" in this document mean closer to that reference. For the
+published values both references come from dialogues of one kind only (the evaluation set of this benchmark);
+in a dialogue with another relationship, persona or task, the same value need not mean the same thing.
 
 ### The Pause ranking metric and the proposed metric
 
