@@ -746,6 +746,15 @@ settings). `gpt-realtime` and `grok-voice-latest` are aliases whose target chang
 (newer Grok Voice generations were released after our access), so the same IDs may no longer give the same models;
 we do not guarantee to track API changes.
 
+**Silence sent after the input.** The streaming adapters keep sending silence after the input audio has been
+sent, and wait for the response. The length is set per model entry in the config: `trailing_silence_s` for
+`moshi_ws` (default 3.0 s), `silence_after_s` for `gemini_live` and `openai_realtime` (default 5.0 s). The output
+clip is at least as long as the input plus this silence (only `moshi_ws` under `timeline: legacy` takes the
+length of the received frames). The length decides how much of the response after the last event is acquired,
+and a different length of silence at the end can change the transcript of the same response. The
+larger the difference in this length, the larger the difference in the values that use the transcript. Use the
+same length in acquisitions whose values are compared, and report it with the values when it is not the default.
+
 **Response timeline (`timeline`).** The streaming adapters (`moshi_ws`, `gemini_live`, `openai_realtime`) place
 the received audio chunks on the time axis with shared rules (`src/fdbja/adapters/_timeline.py`), selected per
 model entry in the config:
@@ -797,13 +806,17 @@ A rebuild changes where the received audio lies, nothing else. Two things are no
 under that timeline:
 
 - The clip keeps its length, so the silence at the end can differ from an acquisition under that timeline.
+  When the silence at the end differs, the characters of the transcript and the word times can change, also in
+  the middle of the clip. Values that use the transcript (TOR, for example) can therefore differ
+  between a rebuilt output and an acquisition under that timeline.
 - What the server and the adapter did during the acquisition stays as it was. A `gemini_live` acquisition under
   `legacy` stopped receiving at the first `turn_complete` and started its clock before the session was open. An
   `openai_realtime` acquisition under `legacy` sent no `conversation.item.truncate`, so the conversation state
   on the server differs from an acquisition under `playout`. In the other direction, a `legacy` layout rebuilt
   from a `playout` acquisition of `gemini_live` also contains the later responses that the adapter up to 0.2.0
   did not receive. For `moshi_ws` the timeline setting does not change the acquisition: the rebuilt output is
-  what an acquisition under `legacy` writes for the same received frames, except for the silence at the end.
+  what an acquisition under `legacy` writes for the same received frames, except for the silence at the end
+  (the response audio is the same, but as noted above, values that use the transcript need not be).
 
 To reproduce values published with 0.2.0 as they are, acquire with `timeline: legacy`. `rebuild-timeline` is for
 seeing how the values change when only the timeline rule changes inside one acquisition. From Python,
