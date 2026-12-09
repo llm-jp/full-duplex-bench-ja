@@ -480,6 +480,10 @@ uv run fdbja measure-contexts chat=<dir> task=<dir> --profile chat=chat.json --p
 
 傾向の名前は振る舞いを短く言い表したもので、評価ではありません。閾値は目安で、聴取実験で確かめた値ではありません。
 
+`profile.md` の末尾と端末には、システムごとに表の値を文にした記述も出ます(`--lang ja` で日本語、既定は英語)。
+ポーズで反応しなかった割合、短く反応した割合、割り込んだ割合と、話し終わりで応答を始めた割合、応答の始まりの中央値と四分位を、件数と一緒に述べます。
+表の値を言い換えるだけで、閾値による判定やシステムどうしの比較は含みません(差を調べるコマンドは `compare-runs` です)。
+
 散布図は横軸が Pause の割り込み率、縦軸が Smooth TT で無反応だった割合です。左下はポーズで被せて話し続けず、話し終わりで応答したシステム、左上が黙る型、右下が被せる型です。
 `events.csv` には事象の時刻、判定窓、システムの発話区間、判定(`takeover` / `short` / `silent` / `taken` / `overlap` / `no_response`)とその理由、
 Pause の行には音声による判定(`no_response` / `interrupt`、`reaction` = `none` / `brief` / `barge_in`)と短い反応の内訳(`reaction_text` = `backchannel` / `other` / `no_text`)が並びます。
@@ -1162,6 +1166,7 @@ WhisperX BSD-2-Clause)であれば、採点結果の利用に商用・非商用�
 
 ## バージョン / 変更履歴
 
+- **次のリリースに入る変更(main)** — `analyze-profile`: システムごとに表の値を文にした記述を `profile.md` と端末に出す(`--lang en|ja`)。表と CSV の値、列は変えていない。
 - **0.3.0(2026-12-07)** — アダプタ間の公平性の修正(「既知の限界」の 4〜6)、取得した応答の点検(`check-responses`)、取得の繰り返しからシステムの差を判定する `compare-runs`、応答を別の時間軸で配置し直す `rebuild-timeline`、対話の条件ごとに測る `measure-contexts`、`analyze-profile` の Pause の内訳。`score-offline` の要約の値の定義は変えていない。既定の変更は、ストリーミングのアダプタの応答の時間軸を `playout` にした 1 点(`infer` の出力は 0.2.0 と同じにならない。0.2.0 で公開した値を再現するときは `timeline: legacy` を指定する)。掲載値は変えていない(0.2.0 までの時間軸で取得した応答のまま)。
   - `compare-runs`(新規): 同じクリップで応答の取得を繰り返した `results.json` を並べて受け取り、システムの値とシステムどうしの差を区間つきで出す。
     区間は、クリップの bootstrap と、取得 × クリップの分散成分による区間の広いほう。差は全部の組について同時に成り立つ水準(Bonferroni)で、

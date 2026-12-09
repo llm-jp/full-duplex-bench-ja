@@ -131,3 +131,60 @@ def test_profile_without_the_reaction_rule_keeps_the_transcript_tag():
     (row,) = profile_rows(event_rows(results), results)
     assert row["pause_barge_in"] is None and row["pause_brief"] is None
     assert row["tendency"] == "overlapping"                # falls back to talked through
+
+
+def _turn_end(model, i, onset):
+    seg = [] if onset is None else [[10.0 + onset, 12.0 + onset, 9]]
+    return {"task": "smooth_tt", "model": model, "clip": f"c{i}", "event_index": 0,
+            "TO": int(onset is not None), "onset": onset, "t_start": 10.0, "t_end": 10.0,
+            "sys_segments": seg}
+
+
+def test_describe_says_the_row_in_words(tmp_path):
+    from fdbja.turn_profile import describe, run
+
+    events = (
+        [_pause("m", i, 0, 0, 2, 0) for i in range(5)]          # brief, backchannel words
+        + [_pause("m", i, 0, 0, 0, 0) for i in range(5, 6)]     # brief, no text
+        + [_pause("m", i, 1, 0) for i in range(6, 9)]           # no reaction
+        + [_pause("m", i, 0, 1, 20, 18) for i in range(9, 10)]  # barge-in
+        + [_turn_end("m", i, o) for i, o in enumerate([-0.2, 0.2, 0.4, 0.6, None])]
+        + [_pause("old", i, None, None) for i in range(4)]      # scored without the rule
+    )
+    results = {"events": events, "summary": []}
+    rows = {r["model"]: r for r in profile_rows(event_rows(results), results)}
+
+    en = describe(rows["m"])
+    assert "no reaction to 30% of the 10 pauses" in en
+    assert "reacted briefly to 60% and barged in on 10%" in en
+    assert "Of its 6 brief reactions" in en and "only for 83%" in en
+    assert "At 80% of the 5 turn ends of A" in en and "(20% of the turn ends before" in en
+    assert "at 20% it started none" in en
+    assert "median of +0.30 s" in en
+    ja = describe(rows["m"], "ja")
+    assert "ポーズ 10 件のうち、30% で反応せず、60% で短く反応し、10% で割り込みました。" in ja
+    assert "話し終わり 5 件のうち、80% で" in ja and "中央値 +0.30 秒" in ja
+
+    old = describe(rows["old"])                              # transcript outcomes only
+    assert old.startswith("By the transcript") and "barged in" not in old
+    assert "turn ends" not in old                            # no Smooth TT events
+    empty = dict(rows["old"], pause_n=0)
+    assert describe(empty) == "No Pause or Smooth TT events."
+    try:
+        describe(rows["m"], "fr")
+    except ValueError as e:
+        assert "unknown language" in str(e)
+    else:
+        raise AssertionError("an unknown language must be refused")
+
+    path = tmp_path / "results.json"
+    path.write_text(__import__("json").dumps(results), encoding="utf-8")
+    said = []
+    out = run(str(path), str(tmp_path / "profile"), lang="ja", log=said.append)
+    assert out["descriptions"]["m"] == ja
+    assert any(line == f"[fdbja] m: {ja}" for line in said)
+    md = (tmp_path / "profile" / "profile.md").read_text(encoding="utf-8")
+    assert f"- **m**: {ja}" in md and "評価ではありません" in md
+    # the CSV keeps its columns: the sentences are not a column
+    head = (tmp_path / "profile" / "profile.csv").read_text(encoding="utf-8").splitlines()[0]
+    assert "description" not in head

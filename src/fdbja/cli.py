@@ -218,6 +218,8 @@ def main(argv=None) -> int:
                    help="'silent' when Smooth TT no-response share >= this")
     p.add_argument("--slow-onset", type=float, default=1.0,
                    help="'slow' when the median Smooth TT onset (s) >= this")
+    p.add_argument("--lang", choices=("en", "ja"), default="en",
+                   help="language of the sentences that describe each system (default: en)")
 
     p = sub.add_parser(
         "compare-runs",
@@ -448,7 +450,7 @@ def main(argv=None) -> int:
         run_profile(args.results, args.out, models=args.model,
                     takeover_hi=args.takeover_hi, no_response_hi=args.no_response_hi,
                     slow_onset=args.slow_onset, barge_in_hi=args.barge_in_hi,
-                    no_reaction_hi=args.no_reaction_hi)
+                    no_reaction_hi=args.no_reaction_hi, lang=args.lang)
         return 0
 
     if args.command == "compare-runs":

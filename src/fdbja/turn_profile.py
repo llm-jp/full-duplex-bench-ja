@@ -11,6 +11,10 @@
   quartiles of the signed response onset.
 * ``events.csv``: one row per event and system: event time, judgement
   window, the system's utterances near it, the outcome and the reason.
+* in ``profile.md`` and on the terminal, a few sentences per system that say
+  the row in words (:func:`describe`; English or Japanese). They restate the
+  values: a description of behaviour, not a verdict, and no comparison
+  between systems (``compare-runs`` is the command for differences).
 * ``profile.png`` / ``profile.svg`` (needs ``matplotlib``, the ``analysis``
   extra): Pause takeover rate against Smooth TT no-response rate, one point
   per system. Top left = stays silent (misses turns), bottom right = talks
@@ -220,6 +224,85 @@ def profile_rows(events: List[Dict[str, Any]], results: Dict[str, Any],
     return rows
 
 
+LANGS = ("en", "ja")
+_HEADINGS = {
+    "en": "Each system in words (the values of the tables as sentences: a description of "
+          "behaviour, not a verdict; A = the speaker of the input channel):",
+    "ja": "システムごとの記述(表の値を文にしたもの。振る舞いの記述で、評価ではありません。A は入力側の話者):",
+}
+
+
+def describe(row: Dict[str, Any], lang: str = "en") -> str:
+    """The profile row of one system as a few sentences.
+
+    Only restates the row: what the system did in the pauses inside A's turn
+    (the audio-based rule when it was scored, else the transcript outcomes),
+    what it did at A's turn ends, and where its responses started. No
+    threshold, no comparison with another system and no verdict."""
+    if lang not in LANGS:
+        raise ValueError(f"unknown language {lang!r} (one of {', '.join(LANGS)})")
+    ja = lang == "ja"
+
+    def pct(v):
+        return _fmt(v, True)
+
+    out = []
+    n = row["pause_n"]
+    if n and row.get("pause_barge_in") is not None:
+        brief, barge = row["pause_brief"], row["pause_barge_in"]
+        none = max(0.0, 1.0 - brief - barge)
+        if ja:
+            out.append(f"A のターンの途中のポーズ {n} 件のうち、{pct(none)} で反応せず、"
+                       f"{pct(brief)} で短く反応し、{pct(barge)} で割り込みました。")
+        else:
+            out.append(f"It gave no reaction to {pct(none)} of the {n} pauses inside A's turn, "
+                       f"reacted briefly to {pct(brief)} and barged in on {pct(barge)}.")
+        if row.get("pause_brief_n") and row.get("brief_backchannel") is not None:
+            k = row["pause_brief_n"]
+            bc, other, no_text = (pct(row[c]) for c in
+                                  ("brief_backchannel", "brief_other", "brief_no_text"))
+            if ja:
+                out.append(f"短い反応 {k} 件の書き起こしは、相槌語だけが {bc}、ほかの語を含むものが {other}、"
+                           f"文字なしが {no_text} でした(ASR に依存する参考値)。")
+            else:
+                out.append(f"Of its {k} brief reactions, the transcript has backchannel words "
+                           f"only for {bc}, other words for {other} and no text for {no_text} "
+                           f"(a reference that depends on the ASR).")
+    elif n:
+        over, short, silent = (pct(row[c]) for c in
+                               ("pause_takeover", "pause_short", "pause_silent"))
+        if ja:
+            out.append(f"A のターンの途中のポーズ {n} 件のうち、書き起こしによる判定で、{over} は相槌の範囲を超えて"
+                       f"話し続け、{short} は相槌の範囲の発話だけで、{silent} は黙っていました。")
+        else:
+            out.append(f"By the transcript, it talked through {over} of the {n} pauses inside "
+                       f"A's turn, spoke only a backchannel-sized utterance in {short} and "
+                       f"stayed silent in {silent}.")
+    n = row["stt_n"]
+    if n:
+        lo, hi = STT_WINDOW
+        taken, early, missed = (pct(row[c]) for c in
+                                ("stt_taken", "stt_overlap", "stt_no_response"))
+        if ja:
+            out.append(f"A の話し終わり {n} 件のうち、{taken} で話し終わりの {lo:+.1f}〜{hi:+.1f} 秒の間に"
+                       f"応答を始め(全体の {early} は A が話し終える前)、{missed} ではこの間に応答を"
+                       f"始めませんでした。")
+        else:
+            out.append(f"At {taken} of the {n} turn ends of A it started a response within "
+                       f"{lo:+.1f} to {hi:+.1f} s of the end ({early} of the turn ends before "
+                       f"A had finished), and at {missed} it started none in that window.")
+        if row["onset_median"] is not None:
+            q1, med, q3 = (_fmt(row[c]) for c in ("onset_q1", "onset_median", "onset_q3"))
+            if ja:
+                out.append(f"応答の始まりは、A の話し終わりから中央値 {med} 秒(四分位 {q1}〜{q3} 秒)でした。")
+            else:
+                out.append(f"These responses started a median of {med} s from A's end "
+                           f"(quartiles {q1} to {q3} s).")
+    if not out:
+        return "評価できる事象がありません。" if ja else "No Pause or Smooth TT events."
+    return ("" if ja else " ").join(out)
+
+
 def _write_csv(path: str, rows: List[Dict[str, Any]]) -> None:
     if not rows:
         return
@@ -236,7 +319,8 @@ def _fmt(v, pct=False):
     return f"{100 * v:.0f}%" if pct else f"{v:+.2f}"
 
 
-def write_markdown(path: str, rows: List[Dict[str, Any]], thresholds: Dict[str, float]) -> None:
+def write_markdown(path: str, rows: List[Dict[str, Any]], thresholds: Dict[str, float],
+                   lang: str = "en") -> None:
     lines = [
         "| system | Pause: talked through | backchannel only | silent | "
         "Smooth TT: took the turn | of which overlapping A | no response | "
@@ -289,6 +373,8 @@ def write_markdown(path: str, rows: List[Dict[str, Any]], thresholds: Dict[str, 
             "count as both no reaction and barge-in (overlap before the pause), so the "
             "first three columns need not sum to 100%.",
         ]
+    lines += ["", _HEADINGS[lang], ""]
+    lines += [f"- **{r['model']}**: {describe(r, lang)}" for r in rows]
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
@@ -342,7 +428,9 @@ def plot(rows: List[Dict[str, Any]], out_base: str) -> List[str]:
 
 def run(results_path: str, out_dir: str, models=None, takeover_hi: float = 0.5,
         no_response_hi: float = 0.5, slow_onset: float = 1.0, barge_in_hi: float = 0.5,
-        no_reaction_hi: float = 0.5, log=print) -> Dict[str, Any]:
+        no_reaction_hi: float = 0.5, lang: str = "en", log=print) -> Dict[str, Any]:
+    if lang not in LANGS:
+        raise ValueError(f"unknown language {lang!r} (one of {', '.join(LANGS)})")
     with open(results_path, encoding="utf-8") as f:
         results = json.load(f)
     events = event_rows(results)
@@ -356,8 +444,11 @@ def run(results_path: str, out_dir: str, models=None, takeover_hi: float = 0.5,
     write_markdown(os.path.join(out_dir, "profile.md"), rows,
                    {"takeover_hi": takeover_hi, "no_response_hi": no_response_hi,
                     "slow_onset": slow_onset, "barge_in_hi": barge_in_hi,
-                    "no_reaction_hi": no_reaction_hi})
+                    "no_reaction_hi": no_reaction_hi}, lang=lang)
     figs = plot(rows, os.path.join(out_dir, "profile"))
     log(f"[fdbja] {len(rows)} systems, {len(events)} events -> {out_dir}"
         + ("" if figs else " (no figure: install the analysis extra for matplotlib)"))
-    return {"profile": rows, "events": events, "figures": figs}
+    descriptions = {r["model"]: describe(r, lang) for r in rows}
+    for name, text in descriptions.items():
+        log(f"[fdbja] {name}: {text}")
+    return {"profile": rows, "events": events, "figures": figs, "descriptions": descriptions}

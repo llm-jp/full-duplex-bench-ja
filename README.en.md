@@ -457,7 +457,11 @@ backchannel-sized speech only, or left silent; on Smooth TT, the share of turn e
 started before A finished, and left unanswered, with the quartiles of the signed onset; and a rough tendency
 (talks over / does not react in pauses / stays silent / slow; thresholds are arguments). The names of the
 tendencies describe behaviour and are not a verdict; the thresholds are rough guides and were not checked against
-listeners. It also plots the Pause
+listeners. At the end of `profile.md` and on the terminal it also says the row of each system in a few sentences
+(`--lang ja` for Japanese): the shares of pauses with no reaction, a brief reaction and a barge-in, the share of
+turn ends where a response started, and the median and quartiles of the response onset, with the counts. The
+sentences restate the table; they apply no threshold and do not compare systems (`compare-runs` is the command
+for differences). It also plots the Pause
 barge-in rate against the Smooth TT no-response share (`profile.png` / `profile.svg`, needs matplotlib from
 `.[analysis]`) and writes `events.csv`: per event, its time, the judgement window, the system's utterances, the
 outcome and the reason.
