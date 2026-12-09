@@ -1176,10 +1176,177 @@ def _note(text: str) -> List[str]:
                          subsequent_indent="        ")
 
 
-def format_report(m: Measurement) -> str:
+#: languages of :func:`describe`
+LANGS = ("en", "ja")
+_IN_WORDS = {
+    "en": "in words (the values above as sentences: a description of behaviour, not a verdict)",
+    "ja": "値を文にした記述(上の値の言い直し。振る舞いの記述で、評価ではありません)",
+}
+
+
+def describe(m: Measurement, lang: str = "en") -> List[str]:
+    """The values of :func:`format_report` as sentences (``lang``: one of
+    :data:`LANGS`), one item per group of values.
+
+    Only restates the values: what happened at the user's turn ends, in the
+    pauses inside user turns, how often the system started during user
+    speech, the overlap and the speaking time; with a profile, where the
+    response latencies lie against the tolerance range of that named
+    profile; and the two rates of the pause reaction rule. No threshold
+    other than those the values were measured with, no comparison with
+    another system and no verdict. A group without events says so."""
+    if lang not in LANGS:
+        raise ValueError(f"unknown language {lang!r} (one of {', '.join(LANGS)})")
+    ja = lang == "ja"
+    s, cfg = m.stats, m.config
+    te, pa, st, ov, sp = (s["turn_end"], s["pause"], s["start_in_user_speech"],
+                          s["overlap"], s["speaking"])
+    lo, hi = cfg["response_window"]
+    short = cfg["short_max_seconds"]
+
+    def sec(x: Optional[float]) -> str:
+        return _sec(x).replace(" s", " 秒") if ja else _sec(x)
+    out: List[str] = []
+
+    # --- the user's turn ends
+    n, k = te["n"], te["n_response"]
+    speaking = te["skipped"].get("system_speaking", 0)
+    if n:
+        if ja:
+            text = (f"ユーザのターンの終わり {n} 件のうち、{k} 件({_pct(te['response_rate'])})では、"
+                    f"終わりから {lo:+.1f}〜{hi:+.1f} 秒の間にシステムが応答を始めました。"
+                    f"{n - k} 件({_pct(te['no_response_rate'])})では、この間に応答を始めませんでした。")
+        else:
+            text = (f"At {k} of the {n} turn ends of the user ({_pct(te['response_rate'])}) the "
+                    f"system started a response within {lo:+.1f} to {hi:+.1f} s of the end; at "
+                    f"{n - k} ({_pct(te['no_response_rate'])}) it started none in that window.")
+        if k:
+            med, q1, q3 = (sec(te[c]) for c in ("latency_median", "latency_q1", "latency_q3"))
+            early = _pct(te["early_start_rate"])
+            if ja:
+                text += (f"応答の始まりは、ターンの終わりから中央値 {med}(四分位 {q1}〜{q3})でした。"
+                         f"応答の {early} は、ユーザが話し終える前に始まりました。")
+            else:
+                text += (f" These responses started a median of {med} from the user's end "
+                         f"(quartiles {q1} to {q3}); {early} of them started before the user "
+                         f"had finished.")
+    else:
+        text = "数えたユーザのターンの終わりはありません。" if ja else "No turn end of the user was counted."
+    if speaking:
+        rate = _pct(te.get("skipped_system_speaking_rate"))
+        if ja:
+            text += (f"このほかに、システムが話している最中だったターンの終わり {speaking} 件"
+                     f"(合わせて {n + speaking} 件のうちの {rate})は数えていません。")
+        else:
+            text += (f" Not counted: {speaking} of {n + speaking} turn ends ({rate}), at which "
+                     f"the system was already speaking.")
+    out.append(text)
+
+    # --- pauses inside user turns
+    n = pa["n"]
+    if n:
+        voiced = pa["n_short"] + pa["n_long"]
+        if ja:
+            out.append(f"ユーザのターンの途中のポーズ {n} 件のうち、{voiced} 件({_pct(pa['voiced_rate'])})で"
+                       f"システムの声がありました。声の長さだけで分けると、{short:g} 秒以下が {pa['n_short']} 件、"
+                       f"それより長いものが {pa['n_long']} 件です。")
+        else:
+            out.append(f"In {voiced} of the {n} pauses inside turns of the user "
+                       f"({_pct(pa['voiced_rate'])}) the system was voiced; by the length of that "
+                       f"speech alone: {pa['n_short']} of at most {short:g} s, "
+                       f"{pa['n_long']} longer.")
+    else:
+        out.append("ユーザのターンの途中のポーズは検出されませんでした。" if ja
+                   else "No pause inside a turn of the user was detected.")
+
+    # --- system starts during user speech
+    n = st["n"]
+    if n:
+        per = st["per_minute_of_user_speech"]
+        if ja:
+            out.append(f"ユーザの発話中にシステムが話し始めたのは {n} 回(ユーザの発話 1 分あたり {per:.2f} 回)で、"
+                       f"{short:g} 秒以下が {st['n_short']} 回、それより長いものが {st['n_long']} 回でした。")
+        else:
+            out.append(f"The system started speaking during speech of the user {n} "
+                       f"time{'' if n == 1 else 's'} "
+                       f"({per:.2f} per minute of that speech): {st['n_short']} of at most "
+                       f"{short:g} s, {st['n_long']} longer.")
+    else:
+        out.append("ユーザの発話中にシステムが話し始めた箇所はありませんでした。" if ja
+                   else "The system did not start speaking during speech of the user.")
+
+    # --- overlap and speaking time
+    if ja:
+        out.append(f"両者の声が重なっていたのは {ov['seconds']:.1f} 秒(録音の {_pct(ov['share_of_recording'])})"
+                   f"でした。声があった時間は、録音のうちユーザが {_pct(sp['user_share'])}、"
+                   f"システムが {_pct(sp['system_share'])} です。")
+    else:
+        out.append(f"Both sides were voiced at once for {ov['seconds']:.1f} s "
+                   f"({_pct(ov['share_of_recording'])} of the recording). The user was voiced "
+                   f"for {_pct(sp['user_share'])} of the recording and the system for "
+                   f"{_pct(sp['system_share'])}.")
+
+    sc = m.score or {}
+    own = sc.get("reference_score") or {}
+
+    # --- against the tolerance range of the profile
+    if sc.get("latency_in_tolerance_rate") is not None:
+        t0, t1 = sc["latency_tolerance"]
+        inside, none = _pct(sc["latency_in_tolerance_rate"]), _pct(sc["turn_end_no_response_rate"])
+        dev = sc.get("latency_deviation_mean")
+        if ja:
+            text = (f"プロファイル「{sc['profile']}」の範囲({t0:+.2f}〜{t1:+.2f} 秒)と比べると、"
+                    f"ユーザのターンの終わりの {inside} で、応答の始まりがこの範囲内でした"
+                    f"(応答が無かった {none} は範囲外に数えます)。")
+            if dev is not None:
+                text += f"応答の始まりは、この範囲から平均 {dev:.3f} 秒離れていました。"
+            if own.get("latency_in_tolerance_rate") is not None:
+                text += (f"プロファイルの元の録音を同じ設定で測ると、範囲内は "
+                         f"{_pct(own['latency_in_tolerance_rate'])}(n = {own.get('n_turn_ends')})です。")
+            if not sc.get("reference"):
+                text += "このプロファイルは人の録音から作ったものではなく、範囲はルールの定数です。"
+        else:
+            text = (f"Against the range of the profile '{sc['profile']}' ({t0:+.2f} to {t1:+.2f} s), "
+                    f"the response started inside the range at {inside} of the turn ends of the "
+                    f"user (the {none} without a response count as outside).")
+            if dev is not None:
+                text += f" The responses started a mean of {dev:.3f} s away from the range."
+            if own.get("latency_in_tolerance_rate") is not None:
+                text += (f" The recordings the profile was made from, measured with the same "
+                         f"settings, are inside the range at "
+                         f"{_pct(own['latency_in_tolerance_rate'])} (n = {own.get('n_turn_ends')}).")
+            if not sc.get("reference"):
+                text += (" This profile was not made from human recordings: the range is a "
+                         "rule constant.")
+        out.append(text)
+
+    # --- the pause reaction rule
+    if sc.get("pause_reaction_penalty") is not None:
+        n = sc["n_pauses"]
+        nr, bi = _pct(sc["pause_no_reaction_rate"]), _pct(sc["pause_barge_in_rate"])
+        total = sc["pause_reaction_penalty"]
+        if ja:
+            text = (f"ポーズへの反応のルールでは、ポーズ {n} 件のうち {nr} が無反応、{bi} が割り込みでした"
+                    f"(2 つの割合の和は {total:.3f}、範囲は 0〜2)。")
+            if own.get("pause_reaction_penalty") is not None:
+                text += (f"プロファイルの元の録音を同じ設定で測ると、和は "
+                         f"{own['pause_reaction_penalty']:.3f}(n = {own.get('n_pauses')})です。")
+        else:
+            text = (f"By the pause reaction rule, {nr} of the {n} pauses had no reaction and "
+                    f"{bi} a barge-in (the two rates add up to {total:.3f}, on a scale of 0 to 2).")
+            if own.get("pause_reaction_penalty") is not None:
+                text += (f" The recordings the profile was made from, measured with the same "
+                         f"settings, give {own['pause_reaction_penalty']:.3f} "
+                         f"(n = {own.get('n_pauses')}).")
+        out.append(text)
+    return out
+
+
+def format_report(m: Measurement, lang: str = "en") -> str:
     """The table printed by ``fdbja measure``: one block per reported layer
     of :data:`LAYERS` ([a] descriptive, [b] deviation from the human norm,
-    [c] compared with listeners' judgement); [b] needs a profile."""
+    [c] compared with listeners' judgement); [b] needs a profile. The same
+    values follow as sentences (:func:`describe`) in ``lang``."""
     s, cfg = m.stats, m.config
     te, pa, st, ov, sp = (s["turn_end"], s["pause"], s["start_in_user_speech"],
                           s["overlap"], s["speaking"])
@@ -1276,4 +1443,6 @@ def format_report(m: Measurement) -> str:
     out += [f"warning: {w}" for w in m.warnings]
     out += [f"note: {w}" for w in m.notes]
     out.append(f"note: {NOT_COMPARABLE}")
+    sentences = describe(m, lang)       # before the heading: an unknown language is an error
+    out += ["", f"{_IN_WORDS[lang]}:"] + [f"  - {line}" for line in sentences]
     return "\n".join(out)
