@@ -616,6 +616,19 @@ class DescribeTest(_Files):
         self.assertEqual(len(ms.describe(m)), 4)
         self.assertIn("in words", str(m))
 
+    def test_starts_counted_at_turn_ends_are_named(self):
+        # the only start during user speech is the early response to the turn
+        # end: it is counted there, and the sentence on starts says so
+        m = measure(_stereo([(1.0, 4.0)], [(3.8, 6.0)]), sample_rate=SR)
+        st = m.stats["start_in_user_speech"]
+        self.assertEqual((st["n"], st["n_at_turn_end"]), (0, 1))
+        en, ja = ms.describe(m), ms.describe(m, lang="ja")
+        self.assertIn("100.0 % of them started before the user had finished", en[0])
+        self.assertEqual(en[2], "Apart from the 1 start counted as response to a turn end, the "
+                                "system did not start speaking during speech of the user.")
+        self.assertEqual(ja[2], "ターンの終わりへの応答として数えた 1 回のほかに、"
+                                "ユーザの発話中にシステムが話し始めた箇所はありませんでした。")
+
     def test_with_a_profile_the_range_is_named_and_nothing_is_judged(self):
         profile = self._profile("human", HUMAN_A, HUMAN_B, 20.0)
         m = measure(_stereo(USER, SYSTEM), sample_rate=SR, profile=profile)
@@ -637,7 +650,7 @@ class DescribeTest(_Files):
                       f"ユーザのターンの終わりの {inside} で、応答の始まりがこの範囲内でした"
                       f"(応答が無かった {none} は範囲外に数えます)。", ja[4])
         self.assertIn(f"この範囲から平均 {sc['latency_deviation_mean']:.3f} 秒離れていました。", ja[4])
-        self.assertIn(f"範囲内は {own_inside}(n = {own['n_turn_ends']})です。", ja[4])
+        self.assertIn(f"範囲内が {own_inside}(n = {own['n_turn_ends']})です。", ja[4])
         self.assertNotIn("ルールの定数", ja[4])
         # the recordings of the profile have no pause: no value of theirs for the pause rule
         self.assertEqual(own["n_pauses"], 0)
@@ -650,7 +663,7 @@ class DescribeTest(_Files):
         self.assertIn("the profile 'generic' (-0.50 to +2.00 s)", en[4])
         self.assertIn("not made from human recordings: the range is a rule constant", en[4])
         self.assertIn("人の録音から作ったものではなく、範囲はルールの定数です。", ja[4])
-        self.assertNotIn("measured with the same settings", en[4])
+        self.assertNotIn("measured with the detection settings", en[4])
         self._no_verdict(en + ja)
         # only the layers that were scored are put into words
         m = measure(_stereo(USER, SYSTEM), sample_rate=SR, profile="generic",
@@ -669,7 +682,7 @@ class DescribeTest(_Files):
         m = measure(_stereo(USER, SYSTEM), sample_rate=SR, profile=profile)
         self.assertIn(f"give {own['pause_reaction_penalty']:.3f} (n = {own['n_pauses']}).",
                       ms.describe(m)[-1])
-        self.assertIn(f"和は {own['pause_reaction_penalty']:.3f}(n = {own['n_pauses']})です。",
+        self.assertIn(f"和が {own['pause_reaction_penalty']:.3f}(n = {own['n_pauses']})です。",
                       ms.describe(m, lang="ja")[-1])
 
     def test_command_line_language(self):

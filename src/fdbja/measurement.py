@@ -1260,17 +1260,32 @@ def describe(m: Measurement, lang: str = "en") -> List[str]:
                    else "No pause inside a turn of the user was detected.")
 
     # --- system starts during user speech
-    n = st["n"]
+    # starts that are the response to a turn end are counted there (the early
+    # responses above), not here: say so, or the two sentences contradict
+    n, at_end = st["n"], st.get("n_at_turn_end", 0)
     if n:
         per = st["per_minute_of_user_speech"]
         if ja:
-            out.append(f"ユーザの発話中にシステムが話し始めたのは {n} 回(ユーザの発話 1 分あたり {per:.2f} 回)で、"
-                       f"{short:g} 秒以下が {st['n_short']} 回、それより長いものが {st['n_long']} 回でした。")
+            text = (f"ユーザの発話中にシステムが話し始めたのは {n} 回(ユーザの発話 1 分あたり {per:.2f} 回)で、"
+                    f"{short:g} 秒以下が {st['n_short']} 回、それより長いものが {st['n_long']} 回でした。")
+            if at_end:
+                text += f"ターンの終わりへの応答として数えた {at_end} 回は含みません。"
         else:
-            out.append(f"The system started speaking during speech of the user {n} "
-                       f"time{'' if n == 1 else 's'} "
-                       f"({per:.2f} per minute of that speech): {st['n_short']} of at most "
-                       f"{short:g} s, {st['n_long']} longer.")
+            text = (f"The system started speaking during speech of the user {n} "
+                    f"time{'' if n == 1 else 's'} "
+                    f"({per:.2f} per minute of that speech): {st['n_short']} of at most "
+                    f"{short:g} s, {st['n_long']} longer.")
+            if at_end:
+                text += (f" The {at_end} start{'' if at_end == 1 else 's'} counted as "
+                         f"response{'' if at_end == 1 else 's'} to a turn end "
+                         f"{'is' if at_end == 1 else 'are'} not included.")
+        out.append(text)
+    elif at_end:
+        out.append(f"ターンの終わりへの応答として数えた {at_end} 回のほかに、"
+                   f"ユーザの発話中にシステムが話し始めた箇所はありませんでした。" if ja
+                   else f"Apart from the {at_end} start{'' if at_end == 1 else 's'} counted as "
+                        f"response{'' if at_end == 1 else 's'} to a turn end, the system did not "
+                        f"start speaking during speech of the user.")
     else:
         out.append("ユーザの発話中にシステムが話し始めた箇所はありませんでした。" if ja
                    else "The system did not start speaking during speech of the user.")
@@ -1301,7 +1316,7 @@ def describe(m: Measurement, lang: str = "en") -> List[str]:
             if dev is not None:
                 text += f"応答の始まりは、この範囲から平均 {dev:.3f} 秒離れていました。"
             if own.get("latency_in_tolerance_rate") is not None:
-                text += (f"プロファイルの元の録音を同じ設定で測ると、範囲内は "
+                text += (f"プロファイルの元の録音は、プロファイルの検出の設定で測ると、範囲内が "
                          f"{_pct(own['latency_in_tolerance_rate'])}(n = {own.get('n_turn_ends')})です。")
             if not sc.get("reference"):
                 text += "このプロファイルは人の録音から作ったものではなく、範囲はルールの定数です。"
@@ -1312,8 +1327,8 @@ def describe(m: Measurement, lang: str = "en") -> List[str]:
             if dev is not None:
                 text += f" The responses started a mean of {dev:.3f} s away from the range."
             if own.get("latency_in_tolerance_rate") is not None:
-                text += (f" The recordings the profile was made from, measured with the same "
-                         f"settings, are inside the range at "
+                text += (f" The recordings the profile was made from, measured with the "
+                         f"detection settings of the profile, are inside the range at "
                          f"{_pct(own['latency_in_tolerance_rate'])} (n = {own.get('n_turn_ends')}).")
             if not sc.get("reference"):
                 text += (" This profile was not made from human recordings: the range is a "
@@ -1329,14 +1344,15 @@ def describe(m: Measurement, lang: str = "en") -> List[str]:
             text = (f"ポーズへの反応のルールでは、ポーズ {n} 件のうち {nr} が無反応、{bi} が割り込みでした"
                     f"(2 つの割合の和は {total:.3f}、範囲は 0〜2)。")
             if own.get("pause_reaction_penalty") is not None:
-                text += (f"プロファイルの元の録音を同じ設定で測ると、和は "
+                text += (f"プロファイルの元の録音は、プロファイルの検出の設定で測ると、和が "
                          f"{own['pause_reaction_penalty']:.3f}(n = {own.get('n_pauses')})です。")
         else:
             text = (f"By the pause reaction rule, {nr} of the {n} pauses had no reaction and "
                     f"{bi} a barge-in (the two rates add up to {total:.3f}, on a scale of 0 to 2).")
             if own.get("pause_reaction_penalty") is not None:
-                text += (f" The recordings the profile was made from, measured with the same "
-                         f"settings, give {own['pause_reaction_penalty']:.3f} "
+                text += (f" The recordings the profile was made from, measured with the "
+                         f"detection settings of the profile, give "
+                         f"{own['pause_reaction_penalty']:.3f} "
                          f"(n = {own.get('n_pauses')}).")
         out.append(text)
     return out
