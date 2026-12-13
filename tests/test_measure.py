@@ -414,14 +414,17 @@ class LayersAndSkippedTurnEndsTest(unittest.TestCase):
         for who in ("user", "system"):
             w = [w for w in m.warnings if f"no voice detected on the {who} channel" in w]
             self.assertEqual(len(w), 1)
-            self.assertIn("level of that sound is nearly constant", w[0])
-            self.assertIn("6 dB above the quietest sound", w[0])
+            self.assertIn("never rises 6 dB above the quietest sound of the channel", w[0])
         self.assertFalse(any("check the channel assignment" in w for w in m.warnings))
+        # the mode "floor" has its own margin (rel_db), and the warning names that one
+        m = measure(x, sample_rate=SR, config={"vad": {"mode": "floor"}})
+        w = [w for w in m.warnings if "no voice detected on the user channel" in w]
+        self.assertIn("never rises 20 dB above the quietest sound of the channel", w[0])
         # a channel of digital silence keeps the short warning and the hint
         quiet = measure(_stereo([], SYSTEM), sample_rate=SR)
         w = [w for w in quiet.warnings if "no voice detected on the user channel" in w]
         self.assertEqual(len(w), 1)
-        self.assertNotIn("nearly constant", w[0])
+        self.assertNotIn("never rises", w[0])
         self.assertTrue(any("check the channel assignment" in w for w in quiet.warnings))
 
     def test_every_score_value_belongs_to_one_layer(self):

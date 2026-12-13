@@ -910,19 +910,20 @@ def _quality(user: np.ndarray, system: np.ndarray, sr: int, cfg: MeasureConfig,
 
 def _constant_level(q: Dict[str, Any], cfg: MeasureConfig) -> str:
     """Why a channel that holds sound has no voice, when the cause is the level
-    of that sound: the threshold lies ``min_snr_db`` above the quietest sound of
-    the channel, and a sound of nearly constant level next to digital silence
+    of that sound: the threshold lies a margin above the quietest sound of the
+    channel (``min_snr_db`` in the mode ``p56``, ``rel_db`` in the mode
+    ``floor``), and a sound of nearly constant level next to digital silence
     never rises that far above itself. Empty when this is not the cause."""
     act, thr = q.get("active_level_db"), q.get("threshold_db")
     if q.get("threshold_set_by") != "noise_floor" or act is None or thr is None or act > thr:
         return ""
+    margin = cfg.vad.rel_db if cfg.vad.mode == "floor" else cfg.vad.min_snr_db
     share = 100.0 * (1.0 - (q.get("digital_silence_share") or 0.0))
-    return (f", although {share:.1f} % of its frames hold sound (about {act:.1f} dBFS): the "
-            f"level of that sound is nearly constant, so "
-            f"the detector took it for the background (voice has to rise "
-            f"{cfg.vad.min_snr_db:g} dB above the quietest sound of the channel). Speech, "
-            f"whose level varies, and recordings with background noise are detected; a "
-            f"synthetic test signal needs a varying level or a faint noise under it")
+    return (f", although {share:.1f} % of its frames hold sound (about {act:.1f} dBFS): that "
+            f"sound never rises {margin:g} dB above the quietest sound of the channel, which "
+            f"the detector requires of voice, so all of it was taken for the background. "
+            f"Speech, whose level varies, and recordings with background noise are detected; "
+            f"a synthetic test signal needs a varying level or a faint noise under it")
 
 
 def _expand(src: Union[PathLike, Sequence[PathLike]]) -> List[str]:
