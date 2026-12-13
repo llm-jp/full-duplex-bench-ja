@@ -403,6 +403,27 @@ class LayersAndSkippedTurnEndsTest(unittest.TestCase):
         self.assertIsNone(quiet.stats["turn_end"]["skipped_system_speaking_rate"])
         self.assertTrue(any("no turn end detected" in w for w in quiet.warnings))
 
+    def test_constant_level_next_to_digital_silence_names_the_cause(self):
+        # noise of one level with exact zeros between: the quietest sound of the
+        # channel is the sound itself, so nothing rises above the threshold
+        rng = np.random.default_rng(0)
+        x = np.zeros((SR * 12, 2))
+        for ch, a, b in ((0, 1.0, 4.0), (1, 4.5, 7.0), (0, 8.0, 11.0)):
+            x[int(a * SR):int(b * SR), ch] = 0.2 * rng.standard_normal(int(b * SR) - int(a * SR))
+        m = measure(x, sample_rate=SR)
+        for who in ("user", "system"):
+            w = [w for w in m.warnings if f"no voice detected on the {who} channel" in w]
+            self.assertEqual(len(w), 1)
+            self.assertIn("level of that sound is nearly constant", w[0])
+            self.assertIn("6 dB above the quietest sound", w[0])
+        self.assertFalse(any("check the channel assignment" in w for w in m.warnings))
+        # a channel of digital silence keeps the short warning and the hint
+        quiet = measure(_stereo([], SYSTEM), sample_rate=SR)
+        w = [w for w in quiet.warnings if "no voice detected on the user channel" in w]
+        self.assertEqual(len(w), 1)
+        self.assertNotIn("nearly constant", w[0])
+        self.assertTrue(any("check the channel assignment" in w for w in quiet.warnings))
+
     def test_every_score_value_belongs_to_one_layer(self):
         m = measure(_stereo(USER, SYSTEM), sample_rate=SR, profile="generic")
         res = m.to_dict()
