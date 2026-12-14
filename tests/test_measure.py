@@ -427,6 +427,19 @@ class LayersAndSkippedTurnEndsTest(unittest.TestCase):
         self.assertNotIn("never rises", w[0])
         self.assertTrue(any("check the channel assignment" in w for w in quiet.warnings))
 
+    def test_short_bursts_above_the_threshold_are_not_called_constant_level(self):
+        # frames do exceed the threshold, and are dropped for their length
+        # (min_voiced): the level is not the cause, so the warning stays short
+        x = np.zeros((SR * 10, 2))
+        x[:, 0] = 0.011
+        x[:SR, 0] = 0.01
+        for at in (2.0, 4.0, 6.0, 8.0):
+            x[int(at * SR):int((at + 0.04) * SR), 0] = 0.05
+        m = measure(x, sample_rate=SR)
+        w = [w for w in m.warnings if "no voice detected on the user channel" in w]
+        self.assertEqual(len(w), 1)
+        self.assertNotIn("never rises", w[0])
+
     def test_every_score_value_belongs_to_one_layer(self):
         m = measure(_stereo(USER, SYSTEM), sample_rate=SR, profile="generic")
         res = m.to_dict()

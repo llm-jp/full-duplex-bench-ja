@@ -913,9 +913,10 @@ def _constant_level(q: Dict[str, Any], cfg: MeasureConfig) -> str:
     of that sound: the threshold lies a margin above the quietest sound of the
     channel (``min_snr_db`` in the mode ``p56``, ``rel_db`` in the mode
     ``floor``), and a sound of nearly constant level next to digital silence
-    never rises that far above itself. Empty when this is not the cause."""
-    act, thr = q.get("active_level_db"), q.get("threshold_db")
-    if q.get("threshold_set_by") != "noise_floor" or act is None or thr is None or act > thr:
+    never rises that far above itself. Empty when this is not the cause, as
+    when frames do exceed the threshold and were dropped for their length."""
+    act = q.get("active_level_db")
+    if q.get("threshold_set_by") != "noise_floor" or act is None or q.get("above_threshold_share"):
         return ""
     margin = cfg.vad.rel_db if cfg.vad.mode == "floor" else cfg.vad.min_snr_db
     share = 100.0 * (1.0 - (q.get("digital_silence_share") or 0.0))

@@ -16,6 +16,8 @@ Estimates (:func:`recording_quality`), per channel:
     calls silent, and ``snr_db`` = active level - background level;
   * ``voiced_share``, ``digital_silence_share``: the share of frames the
     detector calls voice, and the share of frames that are digital zero;
+  * ``above_threshold_share``: the share of frames whose level is above the
+    voice threshold, before runs shorter than ``min_voiced`` are dropped;
   * ``clipped_share``: the share of samples stuck at the channel's peak value;
   * ``threshold_db``, ``threshold_set_by``: the voice threshold and which
     clause set it (``speech_level`` = the P.56 threshold, ``noise_floor`` =
@@ -129,6 +131,7 @@ def channel_quality(x: np.ndarray, va: np.ndarray, db: np.ndarray, thr: float,
         "active_level_db": None,
         "voiced_share": _r(float(va.mean()), 4) if n else 0.0,
         "digital_silence_share": _r(1.0 - n_live / n, 4) if n else None,
+        "above_threshold_share": _r(float(np.count_nonzero(db > thr)) / n, 4) if n else None,
         "clipped_share": _r(clipped, 6), "peak_db": _r(peak),
         "threshold_db": None, "threshold_set_by": None,
     }
