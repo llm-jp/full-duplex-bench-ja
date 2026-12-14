@@ -285,6 +285,9 @@ def main(argv=None) -> int:
                    help="record the SHA-256 prefix of a file (e.g. a prompt) as a "
                         "condition without its content (repeatable)")
     p.add_argument("--json", default=None, help="also write the full result (with events)")
+    p.add_argument("--lang", choices=("en", "ja"), default="en",
+                   help="language of the sentences that restate the values at the end of "
+                        "the report (default: en)")
 
     p = sub.add_parser(
         "make-profile",
@@ -510,7 +513,7 @@ def _cmd_measure(args) -> int:
                         system_channel=args.system_channel, profile=args.profile,
                         config=ms.parse_settings(args.set) if args.set else None,
                         conditions=conditions, target=target)
-    print(ms.format_report(result))
+    print(ms.format_report(result, lang=args.lang))
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump(result.to_dict(), f, ensure_ascii=False, indent=1)

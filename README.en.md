@@ -207,6 +207,11 @@ system was already speaking; the share of pauses inside the user's turns (0.4 to
 was voiced, split into short (at most 1.5 s) and long; how often the system starts while the user is speaking
 and the share of time both are voiced; and each speaker's share of speaking time.
 
+The report ends with the same values as a few sentences (`--lang ja` for Japanese; from Python,
+`fdbja.measurement.describe(m, lang="ja")`). The sentences restate the values: they apply no threshold and do
+not compare systems. With `--profile` they name the profile and its tolerance range and say at what share of
+the turn ends the response started inside that range. The `--json` output is unchanged.
+
 - **Not comparable with the leaderboard.** The events are detected in the recording itself (not the fixed
   events of the evaluation set) and no transcript is used; the keys are named differently from `results.json`.
 - Short / long speech in a pause is judged **by length only**; whether it is a backchannel or a take-over is
