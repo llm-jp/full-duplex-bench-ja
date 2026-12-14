@@ -1,5 +1,7 @@
 """``fdbja measure`` / ``fdbja make-profile``: synthetic two-channel signals."""
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -540,6 +542,204 @@ class LayersAndSkippedTurnEndsTest(unittest.TestCase):
         self.assertNotIn("exploratory", text)
         self.assertIn("pre-registered", text[c:])
         self.assertNotIn("user turn ends", text[b:])
+
+
+class DescribeTest(_Files):
+    """The values of the report as sentences: the same values, no verdict."""
+
+    # words of a verdict or of a comparison between systems
+    VERDICT = ("penalty", "better", "worse", "good", "bad", "natural", "human-like", "should",
+               "望ましい", "良", "悪", "自然", "罰", "優", "劣", "べき")
+
+    def _profile(self, name, user, system, total):
+        self.wav(f"{name}/h.wav", _stereo(user, system, total=total))
+        return make_profile(os.path.join(self.dir, name), language="ja",
+                            relationship="strangers", situation="chat", medium="video call")
+
+    def _no_verdict(self, lines):
+        for line in lines:
+            for word in self.VERDICT:
+                self.assertNotIn(word, line)
+
+    def test_sentences_carry_the_values_of_the_table(self):
+        m = measure(_stereo(USER, SYSTEM), sample_rate=SR)
+        te, pa, st, ov, sp = (m.stats[k] for k in ("turn_end", "pause", "start_in_user_speech",
+                                                   "overlap", "speaking"))
+        en, ja = ms.describe(m), ms.describe(m, lang="ja")
+        self.assertEqual((len(en), len(ja)), (5, 5))
+        self.assertEqual(en, ms.describe(m, lang="en"))             # the default
+        # turn ends
+        self.assertIn("At 2 of the 3 turn ends of the user (66.7 %)", en[0])
+        self.assertIn("within -0.5 to +2.0 s of the end; at 1 (33.3 %) it started none", en[0])
+        self.assertIn(f"a median of {te['latency_median']:+.2f} s from the user's end (quartiles "
+                      f"{te['latency_q1']:+.2f} s to {te['latency_q3']:+.2f} s); 50.0 % of them "
+                      f"started before", en[0])
+        self.assertIn("Not counted: 1 of 4 turn ends (25.0 %)", en[0])
+        self.assertIn("ユーザのターンの終わり 3 件のうち、2 件(66.7 %)では、終わりから -0.5〜+2.0 秒の間に", ja[0])
+        self.assertIn("1 件(33.3 %)では、この間に応答を始めませんでした。", ja[0])
+        self.assertIn(f"中央値 {te['latency_median']:+.2f} 秒(四分位 {te['latency_q1']:+.2f} 秒〜"
+                      f"{te['latency_q3']:+.2f} 秒)", ja[0])
+        self.assertIn("応答の 50.0 % は、ユーザが話し終える前に始まりました。", ja[0])
+        self.assertIn("ターンの終わり 1 件(合わせて 4 件のうちの 25.0 %)は数えていません。", ja[0])
+        # pauses
+        self.assertEqual((pa["n"], pa["n_short"], pa["n_long"]), (2, 1, 1))
+        self.assertIn("In 2 of the 2 pauses inside turns of the user (100.0 %)", en[1])
+        self.assertIn("by the length of that speech alone: 1 of at most 1.5 s, 1 longer", en[1])
+        self.assertIn("ポーズ 2 件のうち、2 件(100.0 %)でシステムの声がありました。", ja[1])
+        self.assertIn("声の長さだけで分けると、1.5 秒以下が 1 件、それより長いものが 1 件です。", ja[1])
+        # starts during user speech
+        per = f"{st['per_minute_of_user_speech']:.2f}"
+        self.assertIn(f"1 time ({per} per minute of that speech): 1 of at most 1.5 s, 0 longer",
+                      en[2])
+        self.assertIn(f"話し始めたのは 1 回(ユーザの発話 1 分あたり {per} 回)で、1.5 秒以下が 1 回、"
+                      f"それより長いものが 0 回でした。", ja[2])
+        # overlap and speaking time
+        share = f"{100 * ov['share_of_recording']:.1f} %"
+        user, system = (f"{100 * sp[k]:.1f} %" for k in ("user_share", "system_share"))
+        self.assertIn(f"for {ov['seconds']:.1f} s ({share} of the recording)", en[3])
+        self.assertIn(f"The user was voiced for {user} of the recording and the system for "
+                      f"{system}.", en[3])
+        self.assertIn(f"重なっていたのは {ov['seconds']:.1f} 秒(録音の {share})でした。", ja[3])
+        self.assertIn(f"ユーザが {user}、システムが {system} です。", ja[3])
+        # the pause reaction rule: the two rates and their sum, without the name of a verdict
+        self.assertIn("0.0 % of the 2 pauses had no reaction and 50.0 % a barge-in (the two "
+                      "rates add up to 0.500, on a scale of 0 to 2)", en[4])
+        self.assertIn("ポーズ 2 件のうち 0.0 % が無反応、50.0 % が割り込みでした(2 つの割合の和は 0.500、"
+                      "範囲は 0〜2)。", ja[4])
+        self._no_verdict(en + ja)
+
+    def test_report_ends_with_the_sentences(self):
+        m = measure(_stereo(USER, SYSTEM), sample_rate=SR)
+        for lang, heading in (("en", "in words (the values above as sentences"),
+                              ("ja", "値を文にした記述(上の値の言い直し")):
+            text = ms.format_report(m, lang=lang)
+            tail = text[text.index(heading):].splitlines()
+            self.assertEqual(tail[1:], [f"  - {line}" for line in ms.describe(m, lang)])
+            # the table above the sentences is the same in both languages
+            self.assertEqual(text[:text.index(heading)], str(m)[:str(m).index("in words")])
+        self.assertEqual(str(m), ms.format_report(m))               # English by default
+        self.assertNotIn("in words", json.dumps(m.to_dict()))       # shown, not stored
+        for call in (ms.describe, ms.format_report):
+            with self.assertRaises(ValueError):
+                call(m, lang="fr")
+
+    def test_groups_without_events(self):
+        # a silent system: turn ends without a response, pauses without a voice
+        m = measure(_stereo(USER, []), sample_rate=SR)
+        en, ja = ms.describe(m), ms.describe(m, lang="ja")
+        self.assertIn(f"At 0 of the {m.stats['turn_end']['n']} turn ends of the user (0.0 %)",
+                      en[0])
+        self.assertNotIn("median", en[0])
+        self.assertNotIn("Not counted", en[0])
+        self.assertNotIn("中央値", ja[0])
+        self.assertNotIn("数えていません", ja[0])
+        self.assertIn("In 0 of the 2 pauses", en[1])
+        self.assertEqual(en[2], "The system did not start speaking during speech of the user.")
+        self.assertEqual(ja[2], "ユーザの発話中にシステムが話し始めた箇所はありませんでした。")
+        self.assertIn("100.0 % of the 2 pauses had no reaction and 0.0 % a barge-in", en[4])
+        # a silent user: no turn end and no pause, and no sentence for the pause rule
+        m = measure(_stereo([], SYSTEM), sample_rate=SR)
+        self.assertEqual((m.stats["turn_end"]["n"], m.stats["pause"]["n"]), (0, 0))
+        en, ja = ms.describe(m), ms.describe(m, lang="ja")
+        self.assertEqual((len(en), len(ja)), (4, 4))
+        self.assertEqual(en[0], "No turn end of the user was counted.")
+        self.assertEqual(ja[0], "数えたユーザのターンの終わりはありません。")
+        self.assertEqual(en[1], "No pause inside a turn of the user was detected.")
+        self.assertEqual(ja[1], "ユーザのターンの途中のポーズは検出されませんでした。")
+        self.assertFalse(any("pause reaction rule" in line for line in en))
+        self.assertFalse(any("ポーズへの反応のルール" in line for line in ja))
+        # with a profile as well: nothing to place against its range
+        m = measure(_stereo([], SYSTEM), sample_rate=SR, profile="generic")
+        self.assertEqual(len(ms.describe(m)), 4)
+        self.assertIn("in words", str(m))
+
+    def test_starts_counted_at_turn_ends_are_named(self):
+        # the only start during user speech is the early response to the turn
+        # end: it is counted there, and the sentence on starts says so
+        m = measure(_stereo([(1.0, 4.0)], [(3.8, 6.0)]), sample_rate=SR)
+        st = m.stats["start_in_user_speech"]
+        self.assertEqual((st["n"], st["n_at_turn_end"]), (0, 1))
+        en, ja = ms.describe(m), ms.describe(m, lang="ja")
+        self.assertIn("100.0 % of them started before the user had finished", en[0])
+        self.assertEqual(en[2], "Apart from the 1 start counted as response to a turn end, the "
+                                "system did not start speaking during speech of the user.")
+        self.assertEqual(ja[2], "ターンの終わりへの応答として数えた 1 回のほかに、"
+                                "ユーザの発話中にシステムが話し始めた箇所はありませんでした。")
+
+    def test_with_a_profile_the_range_is_named_and_nothing_is_judged(self):
+        profile = self._profile("human", HUMAN_A, HUMAN_B, 20.0)
+        m = measure(_stereo(USER, SYSTEM), sample_rate=SR, profile=profile)
+        sc, own = m.score, m.score["reference_score"]
+        t0, t1 = sc["latency_tolerance"]
+        inside, none = (f"{100 * sc[k]:.1f} %" for k in ("latency_in_tolerance_rate",
+                                                         "turn_end_no_response_rate"))
+        own_inside = f"{100 * own['latency_in_tolerance_rate']:.1f} %"
+        en, ja = ms.describe(m), ms.describe(m, lang="ja")
+        self.assertEqual((len(en), len(ja)), (6, 6))
+        self.assertIn(f"Against the range of the profile '{sc['profile']}' ({t0:+.2f} to "
+                      f"{t1:+.2f} s), the response started inside the range at {inside} of the "
+                      f"turn ends of the user (the {none} without a response count as outside).",
+                      en[4])
+        self.assertIn(f"a mean of {sc['latency_deviation_mean']:.3f} s away from the range", en[4])
+        self.assertIn(f"are inside the range at {own_inside} (n = {own['n_turn_ends']}).", en[4])
+        self.assertNotIn("rule constant", en[4])
+        self.assertIn(f"プロファイル「{sc['profile']}」の範囲({t0:+.2f}〜{t1:+.2f} 秒)と比べると、"
+                      f"ユーザのターンの終わりの {inside} で、応答の始まりがこの範囲内でした"
+                      f"(応答が無かった {none} は範囲外に数えます)。", ja[4])
+        self.assertIn(f"この範囲から平均 {sc['latency_deviation_mean']:.3f} 秒離れていました。", ja[4])
+        self.assertIn(f"範囲内が {own_inside}(n = {own['n_turn_ends']})です。", ja[4])
+        self.assertNotIn("ルールの定数", ja[4])
+        # the recordings of the profile have no pause: no value of theirs for the pause rule
+        self.assertEqual(own["n_pauses"], 0)
+        self.assertNotIn("profile", en[5])
+        self.assertNotIn("プロファイル", ja[5])
+        self._no_verdict(en + ja)
+        # a profile that is rule constants only says so
+        m = measure(_stereo(USER, SYSTEM), sample_rate=SR, profile="generic")
+        en, ja = ms.describe(m), ms.describe(m, lang="ja")
+        self.assertIn("the profile 'generic' (-0.50 to +2.00 s)", en[4])
+        self.assertIn("not made from human recordings: the range is a rule constant", en[4])
+        self.assertIn("人の録音から作ったものではなく、範囲はルールの定数です。", ja[4])
+        self.assertNotIn("measured with the detection settings", en[4])
+        self._no_verdict(en + ja)
+        # only the layers that were scored are put into words
+        m = measure(_stereo(USER, SYSTEM), sample_rate=SR, profile="generic",
+                    target="human-likeness")
+        self.assertEqual(len(ms.describe(m)), 5)
+        self.assertFalse(any("pause reaction rule" in line for line in ms.describe(m)))
+        m = measure(_stereo(USER, SYSTEM), sample_rate=SR, profile="generic",
+                    target="listener-judgement")
+        self.assertFalse(any("Against the range" in line for line in ms.describe(m)))
+
+    def test_values_of_the_profile_recordings_for_the_pause_rule(self):
+        # a profile made from recordings with pauses carries a value to show next to the sum
+        profile = self._profile("paused", USER, SYSTEM, TOTAL)
+        own = profile["reference_score"]
+        self.assertGreater(own["n_pauses"], 0)
+        m = measure(_stereo(USER, SYSTEM), sample_rate=SR, profile=profile)
+        self.assertIn(f"give {own['pause_reaction_penalty']:.3f} (n = {own['n_pauses']}).",
+                      ms.describe(m)[-1])
+        self.assertIn(f"和が {own['pause_reaction_penalty']:.3f}(n = {own['n_pauses']})です。",
+                      ms.describe(m, lang="ja")[-1])
+
+    def test_command_line_language(self):
+        rec = self.wav("rec.wav", _stereo(USER, SYSTEM))
+        outs, texts = [], []
+        for i, extra in enumerate(([], ["--lang", "ja"])):
+            out = os.path.join(self.dir, f"out{i}.json")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(cli.main(["measure", rec, "--json", out, *extra]), 0)
+            texts.append(buf.getvalue())
+            with open(out, encoding="utf-8") as f:
+                outs.append(json.load(f))
+        self.assertIn("in words (the values above as sentences", texts[0])
+        self.assertIn("値を文にした記述", texts[1])
+        self.assertIn("ユーザのターンの終わり 3 件のうち", texts[1])
+        self.assertEqual(outs[0], outs[1])                          # the JSON does not change
+        with self.assertRaises(SystemExit):
+            with contextlib.redirect_stderr(io.StringIO()):
+                cli.main(["measure", rec, "--lang", "fr"])
 
 
 class SignatureTest(unittest.TestCase):
