@@ -908,6 +908,25 @@ def _quality(user: np.ndarray, system: np.ndarray, sr: int, cfg: MeasureConfig,
     return q
 
 
+def _constant_level(q: Dict[str, Any], cfg: MeasureConfig) -> str:
+    """Why a channel that holds sound has no voice, when the cause is the level
+    of that sound: the threshold lies a margin above the quietest sound of the
+    channel (``min_snr_db`` in the mode ``p56``, ``rel_db`` in the mode
+    ``floor``), and a sound of nearly constant level next to digital silence
+    never rises that far above itself. Empty when this is not the cause, as
+    when frames do exceed the threshold and were dropped for their length."""
+    act = q.get("active_level_db")
+    if q.get("threshold_set_by") != "noise_floor" or act is None or q.get("above_threshold_share"):
+        return ""
+    margin = cfg.vad.rel_db if cfg.vad.mode == "floor" else cfg.vad.min_snr_db
+    share = 100.0 * (1.0 - (q.get("digital_silence_share") or 0.0))
+    return (f", although {share:.1f} % of its frames hold sound (about {act:.1f} dBFS): that "
+            f"sound never rises {margin:g} dB above the quietest sound of the channel, which "
+            f"the detector requires of voice, so all of it was taken for the background. "
+            f"Speech, whose level varies, and recordings with background noise are detected; "
+            f"a synthetic test signal needs a varying level or a faint noise under it")
+
+
 def _expand(src: Union[PathLike, Sequence[PathLike]]) -> List[str]:
     """Recordings named by a wav path, a directory (every ``*.wav`` under it,
     sorted) or a list of paths."""
@@ -1091,6 +1110,7 @@ def measure(audio: Any, system: Any = None, *, sample_rate: Optional[int] = None
     else:
         inputs = list(_expand(audio))
     analyses, recordings, events, chans = [], [], [], set()
+    constant_level = False
     for i, item in enumerate(inputs):
         va_u, va_s, dt, name, ch, quality = _load(item, system, sample_rate, user_channel,
                                                   system_channel, cfg)
@@ -1101,13 +1121,18 @@ def measure(audio: Any, system: Any = None, *, sample_rate: Optional[int] = None
                            "stats": summarise([a]), "quality": quality})
         for ev in a["turn_ends"] + a["pauses"] + a["starts"]:
             events.append({"recording": i, **ev})
-        if a["user_seconds"] == 0 or a["system_seconds"] == 0:
-            who = "user" if a["user_seconds"] == 0 else "system"
-            warnings.append(f"{name}: no voice detected on the {who} channel")
+        for who, seconds in (("user", a["user_seconds"]), ("system", a["system_seconds"])):
+            if seconds:
+                continue
+            why = _constant_level(quality[who], cfg)
+            constant_level = constant_level or bool(why)
+            warnings.append(f"{name}: no voice detected on the {who} channel{why}")
     stats = summarise(analyses)
     te = stats["turn_end"]
     speaking = te["skipped"].get("system_speaking", 0)
-    if te["n"] == 0 and not speaking:
+    # the hint about the channels does not fit a channel whose sound was
+    # there but was taken for the background: that warning names the cause
+    if te["n"] == 0 and not speaking and not constant_level:
         warnings.append("no turn end detected; check the channel assignment "
                         "(user_channel) and the recording level")
     if speaking and te["skipped_system_speaking_rate"] >= SYSTEM_SPEAKING_NOTICE - TOL:

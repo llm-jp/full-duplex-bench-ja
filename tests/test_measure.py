@@ -405,6 +405,43 @@ class LayersAndSkippedTurnEndsTest(unittest.TestCase):
         self.assertIsNone(quiet.stats["turn_end"]["skipped_system_speaking_rate"])
         self.assertTrue(any("no turn end detected" in w for w in quiet.warnings))
 
+    def test_constant_level_next_to_digital_silence_names_the_cause(self):
+        # noise of one level with exact zeros between: the quietest sound of the
+        # channel is the sound itself, so nothing rises above the threshold
+        rng = np.random.default_rng(0)
+        x = np.zeros((SR * 12, 2))
+        for ch, a, b in ((0, 1.0, 4.0), (1, 4.5, 7.0), (0, 8.0, 11.0)):
+            x[int(a * SR):int(b * SR), ch] = 0.2 * rng.standard_normal(int(b * SR) - int(a * SR))
+        m = measure(x, sample_rate=SR)
+        for who in ("user", "system"):
+            w = [w for w in m.warnings if f"no voice detected on the {who} channel" in w]
+            self.assertEqual(len(w), 1)
+            self.assertIn("never rises 6 dB above the quietest sound of the channel", w[0])
+        self.assertFalse(any("check the channel assignment" in w for w in m.warnings))
+        # the mode "floor" has its own margin (rel_db), and the warning names that one
+        m = measure(x, sample_rate=SR, config={"vad": {"mode": "floor"}})
+        w = [w for w in m.warnings if "no voice detected on the user channel" in w]
+        self.assertIn("never rises 20 dB above the quietest sound of the channel", w[0])
+        # a channel of digital silence keeps the short warning and the hint
+        quiet = measure(_stereo([], SYSTEM), sample_rate=SR)
+        w = [w for w in quiet.warnings if "no voice detected on the user channel" in w]
+        self.assertEqual(len(w), 1)
+        self.assertNotIn("never rises", w[0])
+        self.assertTrue(any("check the channel assignment" in w for w in quiet.warnings))
+
+    def test_short_bursts_above_the_threshold_are_not_called_constant_level(self):
+        # frames do exceed the threshold, and are dropped for their length
+        # (min_voiced): the level is not the cause, so the warning stays short
+        x = np.zeros((SR * 10, 2))
+        x[:, 0] = 0.011
+        x[:SR, 0] = 0.01
+        for at in (2.0, 4.0, 6.0, 8.0):
+            x[int(at * SR):int((at + 0.04) * SR), 0] = 0.05
+        m = measure(x, sample_rate=SR)
+        w = [w for w in m.warnings if "no voice detected on the user channel" in w]
+        self.assertEqual(len(w), 1)
+        self.assertNotIn("never rises", w[0])
+
     def test_every_score_value_belongs_to_one_layer(self):
         m = measure(_stereo(USER, SYSTEM), sample_rate=SR, profile="generic")
         res = m.to_dict()
