@@ -131,7 +131,7 @@ def channel_quality(x: np.ndarray, va: np.ndarray, db: np.ndarray, thr: float,
         "active_level_db": None,
         "voiced_share": _r(float(va.mean()), 4) if n else 0.0,
         "digital_silence_share": _r(1.0 - n_live / n, 4) if n else None,
-        "above_threshold_share": _r(float(np.count_nonzero(db > thr)) / n, 4) if n else None,
+        "above_threshold_share": float(np.count_nonzero(db > thr)) / n if n else None,
         "clipped_share": _r(clipped, 6), "peak_db": _r(peak),
         "threshold_db": None, "threshold_set_by": None,
     }
