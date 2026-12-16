@@ -623,7 +623,8 @@ def _cmd_transcribe(args) -> int:
         for wav in args.wav:
             stem = os.path.splitext(os.path.basename(wav))[0]
             out = os.path.join(out_dir, stem + ".json")
-            items = transcribe_channels(asr, wav, out, args.channel, speakers, gate=gate)
+            items = transcribe_channels(asr, wav, out, args.channel, speakers, gate=gate,
+                                        tail_silence_s=asr_cfg.get("tail_silence_s"))
             print(f"[fdbja] {wav} -> {out} ({len(items)} chars)", file=sys.stderr)
         return 0
 

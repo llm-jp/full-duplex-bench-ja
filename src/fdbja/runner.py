@@ -113,7 +113,7 @@ def score_offline(config: Config, limit: int = 0,
     including ``offline`` and adapters this installation cannot build:
     scoring reads only files). ``models`` restricts it to these names."""
     from fdbja.response_check import recorded_timeline
-    from fdbja.summary import read_asr_meta
+    from fdbja.summary import asr_label, read_asr_meta
 
     eval_dir = config.eval_dir
     layout = config.layout()
@@ -181,7 +181,7 @@ def score_offline(config: Config, limit: int = 0,
                     continue
                 if n_done == 0:
                     meta = read_asr_meta(os.path.dirname(asr_json))
-                    asr_backends[f"{task}/{mname}"] = meta and meta.get("backend")
+                    asr_backends[f"{task}/{mname}"] = asr_label(meta)
                     # the timeline rule of the scored audio, from the reception
                     # record of the first scored clip (check-responses looks at
                     # every clip)
@@ -407,7 +407,7 @@ def run_transcribe(config: Config, limit: int = 0, models=None, tasks=None,
     kept unless ``overwrite``. Returns the number of clips transcribed.
     """
     from fdbja.asr import DEFAULT_BACKEND, load_asr
-    from fdbja.summary import write_asr_meta
+    from fdbja.summary import read_asr_meta, write_asr_meta
 
     asr_cfg = config.get("asr", default={}) or {}
     name = backend or asr_cfg.get("backend") or DEFAULT_BACKEND
@@ -415,8 +415,10 @@ def run_transcribe(config: Config, limit: int = 0, models=None, tasks=None,
     if device:
         options["device"] = device
     gate = dict(asr_cfg.get("silence_gate", {}) or {})
+    tail = asr_cfg.get("tail_silence_s")
     asr = load_asr(name, **options)
-    log(f"[asr] backend={name} options={options} silence_gate={gate or 'default'}")
+    log(f"[asr] backend={name} options={options} silence_gate={gate or 'default'}"
+        + ("" if tail is None else f" tail_silence_s={tail}"))
 
     eval_dir = config.eval_dir
     layout = config.layout()
@@ -428,6 +430,19 @@ def run_transcribe(config: Config, limit: int = 0, models=None, tasks=None,
             continue
         for task in (tasks or config.tasks):
             clip_ids = _clip_ids(eval_dir, task, layout)
+            # transcripts that this run leaves as they are must not differ in
+            # the tail silence from the ones it writes
+            kept = [p for i, clip in enumerate(clip_ids)
+                    if not overwrite or (limit and i >= limit)
+                    for p in [os.path.join(eval_dir, layout["model_asr"].format(
+                        task=task, clip=clip, model=mname))] if os.path.exists(p)]
+            if kept:
+                was = (read_asr_meta(os.path.dirname(kept[0])) or {}).get("tail_silence_s")
+                if was != (None if tail is None else float(tail)):
+                    raise ValueError(
+                        f"{task}/{mname}: the existing transcripts were made with "
+                        f"asr.tail_silence_s={was}, the config has {tail}. Use --overwrite "
+                        "(without --limit) to transcribe them again.")
             if limit:
                 clip_ids = clip_ids[:limit]
             done = skipped = 0
@@ -441,9 +456,11 @@ def run_transcribe(config: Config, limit: int = 0, models=None, tasks=None,
                 if os.path.exists(asr_json) and not overwrite:
                     skipped += 1
                     continue
-                transcribe_file(asr, model_wav, asr_json, gate=gate)
+                transcribe_file(asr, model_wav, asr_json, gate=gate,
+                                tail_silence_s=tail)
                 if done == 0:
-                    write_asr_meta(os.path.dirname(asr_json), name, options, gate)
+                    write_asr_meta(os.path.dirname(asr_json), name, options, gate,
+                                   tail_silence_s=tail)
                 done += 1
             log(f"[{task}/{mname}] transcribed {done} clips"
                 + (f" (kept {skipped} existing)" if skipped else ""))
@@ -452,25 +469,29 @@ def run_transcribe(config: Config, limit: int = 0, models=None, tasks=None,
 
 
 def transcribe_file(asr, wav_path: str, out_json: str, channel: int = 1,
-                    speaker: str = "B", gate: Dict[str, Any] = None
-                    ) -> List[Dict[str, Any]]:
+                    speaker: str = "B", gate: Dict[str, Any] = None,
+                    tail_silence_s: float = None) -> List[Dict[str, Any]]:
     """Transcribe one response channel of ``wav_path`` and write jchat JSON.
 
     ``channel`` selects the response channel of a stereo file (ch1 = model
     response in ``combined.wav``); a mono file is used as is. ``gate``
     overrides keys of :data:`fdbja.asr.base.DEFAULT_GATE` (config
     ``asr.silence_gate``): a silent channel gets ``[]`` without calling the ASR.
+    ``tail_silence_s`` (config ``asr.tail_silence_s``) makes the channel end that
+    long after its last signal, see :func:`fdbja.asr.base.set_tail_silence`.
     """
     import soundfile as sf
 
     from fdbja.asr import validate_jchat
-    from fdbja.asr.base import DEFAULT_GATE, silence_gate
+    from fdbja.asr.base import DEFAULT_GATE, set_tail_silence, silence_gate
 
     data, sr = sf.read(wav_path, dtype="float32")
     if data.ndim == 2:
         data = data[:, min(channel, data.shape[1] - 1)]
     data = np.ascontiguousarray(data)
     opts = {**DEFAULT_GATE, **(gate or {})}
+    if tail_silence_s is not None:
+        data = set_tail_silence(data, sr, tail_silence_s, opts["min_rms"], opts["frame_s"])
     items = validate_jchat(silence_gate(
         data, sr, lambda: asr.transcribe(data, sr, speaker=speaker), **opts))
     os.makedirs(os.path.dirname(out_json) or ".", exist_ok=True)
@@ -480,7 +501,8 @@ def transcribe_file(asr, wav_path: str, out_json: str, channel: int = 1,
 
 
 def transcribe_channels(asr, wav_path: str, out_json: str, channels, speakers,
-                        gate: Dict[str, Any] = None) -> List[Dict[str, Any]]:
+                        gate: Dict[str, Any] = None,
+                        tail_silence_s: float = None) -> List[Dict[str, Any]]:
     """Transcribe several channels of ``wav_path`` into one jchat file.
 
     ``speakers[i]`` labels the characters of ``channels[i]``. With
@@ -495,12 +517,14 @@ def transcribe_channels(asr, wav_path: str, out_json: str, channels, speakers,
         raise ValueError("one speaker label per channel")
     if len(channels) == 1:
         return transcribe_file(asr, wav_path, out_json, channel=channels[0],
-                               speaker=speakers[0], gate=gate)
+                               speaker=speakers[0], gate=gate,
+                               tail_silence_s=tail_silence_s)
     items: List[Dict[str, Any]] = []
     with tempfile.TemporaryDirectory() as tmp:
         for ch, spk in zip(channels, speakers):
             items += transcribe_file(asr, wav_path, os.path.join(tmp, f"{ch}.json"),
-                                     channel=ch, speaker=spk, gate=gate)
+                                     channel=ch, speaker=spk, gate=gate,
+                                     tail_silence_s=tail_silence_s)
     items.sort(key=lambda c: (c["start"], c["speaker"]))
     os.makedirs(os.path.dirname(out_json) or ".", exist_ok=True)
     with open(out_json, "w", encoding="utf-8") as f:

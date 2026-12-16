@@ -798,6 +798,13 @@ and a different length of silence at the end can change the transcript of the sa
 larger the difference in this length, the larger the difference in the values that use the transcript. Use the
 same length in acquisitions whose values are compared, and report it with the values when it is not the default.
 
+To keep the transcripts from depending on the length of that silence, set `asr.tail_silence_s` (default `null`, audio as it
+is). The response channel then ends that many seconds after its last signal (−80 dBFS, `silence_gate.min_rms`) before it goes
+to the recogniser, so clips that differ only in the silence at the end give it the same input. Differences remain between clips
+that were cut in the middle of a response or end in noise above −80 dBFS. The published numbers were computed without it: do
+not compare TOR values computed with and without it. The setting is kept in `asr` of `results.json`; transcripts that already
+exist have to be made again with `fdbja transcribe --overwrite`.
+
 **Response timeline (`timeline`).** The streaming adapters (`moshi_ws`, `gemini_live`, `openai_realtime`) place
 the received audio chunks on the time axis with shared rules (`src/fdbja/adapters/_timeline.py`), selected per
 model entry in the config:

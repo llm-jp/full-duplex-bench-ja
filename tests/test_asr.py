@@ -169,6 +169,18 @@ class TranscribeWiringTest(unittest.TestCase):
             self.assertEqual(run_transcribe(cfg, log=lambda *_: None), 0)
             self.assertEqual(run_transcribe(cfg, overwrite=True, models=["m"],
                                             log=lambda *_: None), 2)
+            # transcripts made with another tail silence are not mixed in
+            data = {**cfg.raw, "asr": {"backend": "stub", "tail_silence_s": 1.0}}
+            tail = Config(data)
+            for kw in ({}, {"overwrite": True, "limit": 1}):
+                with self.assertRaisesRegex(ValueError, "--overwrite"):
+                    run_transcribe(tail, log=lambda *_: None, **kw)
+            _StubASR.calls.clear()
+            self.assertEqual(run_transcribe(tail, overwrite=True, log=lambda *_: None), 2)
+            self.assertEqual({c[0] for c in _StubASR.calls}, {32000})
+            self.assertEqual(run_transcribe(tail, log=lambda *_: None), 0)
+            with self.assertRaisesRegex(ValueError, "--overwrite"):
+                run_transcribe(cfg, log=lambda *_: None)
 
 
 if __name__ == "__main__":
