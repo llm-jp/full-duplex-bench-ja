@@ -165,8 +165,30 @@ def test_page_of_the_evaluation_results(tmp_path, capsys):
     sf.write(ev / "pause_m_output" / "c0" / "combined.wav", np.stack([a, 0 * b], 1), SR)
     items, info = er.from_results(results, Config(raw))
     assert [i["class"] for i in items] == ["no_reaction"] and "1 件" in info["warnings"][0]
+    # a clip that could not be scored is named
+    (ev / "pause" / "c1.json").write_text(json.dumps(chars), encoding="utf-8")
+    items, info = er.from_results(results, Config(raw), "en")
+    assert info["missing"] == ["pause / m: 1 of 2 clips were not scored: no response audio or no "
+                               "transcript (c1)"]
+    (ev / "pause" / "c1.json").unlink()
     (ev / "pause_m_output" / "c0" / "combined.wav").unlink()
     items, info = er.from_results(results, Config(raw))
-    assert items == [] and len(info["missing"]) == 1
+    assert items == [] and info["missing"] == ["pause / m / c0: 音声がありません"]
     assert main(["review-events", "--results", "x.json", "-o", str(tmp_path / "q")]) == 2
     assert "--config" in capsys.readouterr().err
+
+
+def test_smooth_tt_shows_the_scored_verdict(tmp_path):
+    (tmp_path / "smooth_tt_m_output" / "c0").mkdir(parents=True)
+    (tmp_path / "smooth_tt").mkdir()
+    x = np.stack([_tone([(1, 5)], 12, 220), _tone([(7, 9)], 12, 330)], 1)
+    sf.write(tmp_path / "smooth_tt" / "c0.wav", x, SR)
+    sf.write(tmp_path / "smooth_tt_m_output" / "c0" / "combined.wav", x, SR)
+    cfg = Config({"corpus": {"eval_dir": str(tmp_path)}, "tasks": ["smooth_tt"]})
+    # 2.0004 s after the end: outside the window, although the segment is stored as 7.0
+    row = {"task": "smooth_tt", "model": "m", "clip": "c0", "event_index": 0, "TO": 0,
+           "onset": None, "t_start": 5.0, "t_end": 5.5, "sys_segments": [[7.0, 9.0, 10]]}
+    for to, onset, cls in ((0, None, "no_response"), (1, 0.4, "after"), (1, -0.2, "early")):
+        for lang in er.LANGS:
+            (item,), _ = er.from_results({"events": [{**row, "TO": to, "onset": onset}]}, cfg, lang)
+            assert item["class"] == cls and item["reason"]

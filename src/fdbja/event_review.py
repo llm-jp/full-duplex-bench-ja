@@ -262,7 +262,7 @@ def from_results(results: Dict[str, Any], config: Any, lang: str = "ja",
         judge_event,
         voiced_runs,
     )
-    from fdbja.turn_profile import STT_WINDOW, classify_smooth_tt
+    from fdbja.turn_profile import MIN_RESPONSE_CHARS, STT_WINDOW
 
     ja = lang == "ja"
     raw = config.get("metrics", "pause_response", default={}) or {}
@@ -311,16 +311,21 @@ def from_results(results: Dict[str, Any], config: Any, lang: str = "ja",
                                reason, audio, speech))
             continue
         a_end = r["t_start"]
-        outcome, why = classify_smooth_tt(r)
-        cls = {"overlap": "early", "taken": "after"}.get(outcome, outcome)
-        if ja:
-            lo, hi = STT_WINDOW
-            why = (f"書き起こしによる判定: 話し終わりから {_s(r['onset'], True)} 秒に応答が始まりました。"
-                   if outcome != "no_response" and r.get("onset") is not None else
-                   f"書き起こしによる判定: 話し終わりの {lo:+g}〜{hi:+g} 秒に始まる 3 文字以上の発話がありません。"
-                   if outcome == "no_response" else "書き起こしによる判定: 応答がありました。")
+        # the scored verdict, not a new one from the rounded segments
+        lo, hi = STT_WINDOW
+        onset = r.get("onset")
+        cls = "no_response" if not r["TO"] else \
+            "early" if onset is not None and onset < 0 else "after"
+        if not r["TO"]:
+            why = (f"書き起こしによる判定: 話し終わりの {lo:+g}〜{hi:+g} 秒に始まる {MIN_RESPONSE_CHARS} 文字以上の"
+                   "発話がありません。" if ja else
+                   f"By the transcript: no utterance of {MIN_RESPONSE_CHARS} or more characters "
+                   f"starts within {lo:+g} to {hi:+g} s of the end.")
+        elif onset is None:
+            why = "書き起こしによる判定: 応答がありました。" if ja else "By the transcript: a response."
         else:
-            why = "By the transcript: " + why + "."
+            why = (f"書き起こしによる判定: 話し終わりから {_s(onset, True)} 秒に応答が始まりました。" if ja else
+                   f"By the transcript: a response starts {_s(onset, True)} s from the end.")
         items.append(_item("smooth_tt", cls, name, a_end,
                            (a_end + STT_WINDOW[0], a_end + STT_WINDOW[1]), why, audio, speech))
     if changed:
@@ -328,14 +333,47 @@ def from_results(results: Dict[str, Any], config: Any, lang: str = "ja",
                         "採点した後に、音声か設定が変わっていないか確かめてください。" if ja else
                         f"{changed} pause(s) are judged differently from results.json with the "
                         "present audio and settings; check that neither changed after scoring.")
-    for key, c in (results.get("coverage") or {}).items():
-        model = key.split("/", 1)[1]
-        if (not models or model in models) and c["clips_scored"] < c["clips"]:
-            missing.append(f"{key}: " + (f"{c['clips']} クリップのうち {c['clips_scored']} を採点" if ja else
-                                         f"{c['clips_scored']} of {c['clips']} clips scored"))
+    missing += _not_scored(rows, config, models, ja)
     return items, {"signature": f"fdbja:{results.get('toolkit_version') or _version()}|"
                                 f"score-offline|boundaries:{results.get('boundaries', '?')}",
                    "warnings": warnings, "missing": missing}
+
+
+def _not_scored(rows: Sequence[Dict[str, Any]], config: Any, models: Optional[Sequence[str]],
+                ja: bool) -> List[str]:
+    """Clips of the evaluation set without an event in the results: those that
+    could not be scored (a missing file), and the number without an event."""
+    from fdbja.runner import _clip_ids
+
+    layout, eval_dir = config.layout(), config.eval_dir
+    have = {(r["task"], r["model"], r["clip"]) for r in rows}
+    names = list(models) if models else \
+        list(dict.fromkeys([m["name"] for m in config.models] + [r["model"] for r in rows]))
+    out = []
+    for task in [t for t in config.tasks if t in ("pause", "smooth_tt")]:
+        clips = _clip_ids(eval_dir, task, layout)
+        for model in names:
+            absent, empty = [], 0
+            for clip in clips:
+                if (task, model, clip) in have:
+                    continue
+                files = [os.path.join(eval_dir, layout[k].format(task=task, model=model, clip=clip))
+                         for k in ("model_wav", "model_asr")]
+                if all(os.path.exists(f) for f in files):
+                    empty += 1
+                else:
+                    absent.append(clip)
+            if absent:
+                some = ", ".join(absent[:5]) + (" ..." if len(absent) > 5 else "")
+                out.append(f"{task} / {model}: " + (
+                    f"{len(clips)} クリップのうち {len(absent)} 件は、応答の音声か書き起こしが無く、採点していません({some})"
+                    if ja else f"{len(absent)} of {len(clips)} clips were not scored: no response "
+                               f"audio or no transcript ({some})"))
+            if empty:
+                out.append(f"{task} / {model}: " + (
+                    f"{len(clips)} クリップのうち {empty} 件には、採点の対象になる事象がありません" if ja else
+                    f"{empty} of {len(clips)} clips have no event in the results"))
+    return out
 
 
 def _version() -> str:
