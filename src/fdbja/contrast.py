@@ -232,17 +232,18 @@ def read_trials(path: str) -> List[Dict[str, Any]]:
 
 
 def _client_stops(wav: str) -> List[float]:
-    """Times at which the client cut the playback (reception record of
-    ``infer`` next to the recording). Only the rule ``playout`` cuts it; the
-    others keep the notices and play on."""
+    """Times at which the client threw audio of the system away (reception
+    record of ``infer`` next to the recording)."""
+    from fdbja.adapters._timeline import RECORD_FORMAT, discarding_interruptions
+
     path = os.path.join(os.path.dirname(wav), "events.json")
     if not os.path.isfile(path):
         return []
     with open(path, encoding="utf-8") as f:
         record = json.load(f)
-    if not isinstance(record, dict) or record.get("rule") != "playout":
+    if not isinstance(record, dict) or record.get("format") != RECORD_FORMAT:
         return []
-    return [float(e["t"]) for e in record.get("events", []) if e.get("type") == "interruption"]
+    return discarding_interruptions(record)
 
 
 def _path(trial: Dict[str, Any], table_dir: str, recordings: Optional[str]) -> Optional[str]:
@@ -269,7 +270,8 @@ def system_activity(x: np.ndarray, sr: int, onset: float, measure_config: Any = 
     from fdbja.data.system_activity import speech_segments
 
     mc = ms.as_config(measure_config)
-    dt = mc.vad.frame
+    # the detector uses whole samples: at 11025 Hz a frame is not exactly 0.02 s
+    dt = int(round(sr * mc.vad.frame)) / sr
     k = int(round(onset * sr))
     if len(x) <= k:
         return "not_recorded", []
@@ -314,8 +316,9 @@ def score_trials(trials: Sequence[Dict[str, Any]], table_dir: str = ".",
         state, system = system_activity(x[:, 1 - user_channel], sr, tr["onset"], mc, cfg)
         duration = max(len(va_u), len(va_s)) * dt
         j = judge_trial(system, duration, tr["onset"], tr["sound_end"], cfg, state)
-        stops = [t for t in _client_stops(path) if tr["onset"] - 0.1 <= t
-                 and j["stop_delay"] is not None and t <= tr["onset"] + j["stop_delay"] + 0.1]
+        # the client made the stop if it threw audio away where the speech ends
+        stops = [t for t in _client_stops(path) if j["stop_delay"] is not None
+                 and abs(t - (tr["onset"] + j["stop_delay"])) <= 0.1 + TOL]
         rows.append({**tr, **j, "path": path, "client_stop": bool(stops), "duration": duration,
                      "user_speech": [list(x) for x in user],
                      "system_speech": [list(x) for x in system], "quality": quality})

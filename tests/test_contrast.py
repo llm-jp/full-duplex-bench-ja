@@ -297,25 +297,62 @@ def test_the_interval_of_a_difference_covers_the_true_one(p, q):
         assert np.mean(hit) > 0.93
 
 
+def _notices(path, spans, notices, rule="playout"):
+    """A reception record: audio ``(arrival, seconds, item)`` and notices."""
+    events = [{"t": t, "type": "audio", "n": int(sec * 24000), "item": item}
+              for t, sec, item in spans]
+    events += [{"t": t, "type": "interruption"} for t in notices]
+    path.write_text(json.dumps({
+        "format": "fdbja.response_events/1", "rule": rule, "sample_rate": 24000,
+        "events": sorted(events, key=lambda e: e["t"])}), encoding="utf-8")
+
+
 def test_client_stops_are_counted(tmp_path):
     plan = _plan(tmp_path, 1, {"none": None, "interruption": 1.5})
     table = ct.make_stimuli(plan, str(tmp_path / "st"))
     _record(tmp_path / "st", SYSTEMS["always_stop"], tmp_path / "sys")
     trials = ct.read_trials(table)
     clip = next(t["clip"] for t in trials if t["condition"] == "interruption")
-    (tmp_path / "sys" / clip / "events.json").write_text(json.dumps(
-        {"rule": "playout", "events": [{"t": 6.35, "type": "interruption"}, {"t": 12.0, "type": "interruption"}]}),
-        encoding="utf-8")
-    rows, _ = ct.score_trials(trials, recordings=str(tmp_path / "sys"))
+    events = tmp_path / "sys" / clip / "events.json"
+
+    def stopped_by_client():
+        rows, _ = ct.score_trials(trials, recordings=str(tmp_path / "sys"))
+        return rows, [r["condition"] for r in rows if r["client_stop"]]
+
+    rows, _ = stopped_by_client()
+    row = next(r for r in rows if r["condition"] == "interruption")
+    end = round(row["onset"] + row["stop_delay"], 2)
+    # queued audio is thrown away where the speech ends
+    _notices(events, [(2.6, 8.0, "a")], [end, 12.0])
+    rows, who = stopped_by_client()
+    assert who == ["interruption"]
     s = ct.summarise(rows)
     g = s["materials"]["processed"]["groups"]["speaking"]["conditions"]
     assert g["interruption"]["stopped_by_client"] == 1 and g["none"]["stopped_by_client"] == 0
     assert any("the client cut the playback" in w for w in s["warnings"])
+    # nothing was left to throw away: the system had finished by itself
+    _notices(events, [(2.6, end - 2.6 - 0.01, "a")], [end + 0.05])
+    assert stopped_by_client()[1] == []
+    # ... unless the rest of the same response was still on its way
+    _notices(events, [(2.6, end - 2.6 - 0.01, "a"), (end + 0.3, 2.0, "a")], [end + 0.05])
+    assert stopped_by_client()[1] == ["interruption"]
+    _notices(events, [(2.6, end - 2.6 - 0.01, "a"), (end + 2.0, 2.0, "b")], [end + 0.05])
+    assert stopped_by_client()[1] == []
+    # audio thrown away earlier than the end of the speech is not its cause
+    _notices(events, [(2.6, 8.0, "a")], [end - 0.3])
+    assert stopped_by_client()[1] == []
     # a timeline that ignores the notices did not cut anything
-    (tmp_path / "sys" / clip / "events.json").write_text(json.dumps(
-        {"rule": "arrival", "events": [{"t": 6.35, "type": "interruption"}]}), encoding="utf-8")
-    rows, _ = ct.score_trials(trials, recordings=str(tmp_path / "sys"))
-    assert not any(r["client_stop"] for r in rows)
+    _notices(events, [(2.6, 8.0, "a")], [end], rule="arrival")
+    assert stopped_by_client()[1] == []
+
+
+def test_times_hold_at_a_sampling_rate_without_whole_frames():
+    sr = 11025                                  # 0.02 s is 220.5 samples
+    rng = np.random.default_rng(0)
+    x = 0.05 * _voice([(50, 59.5)], 70, sr, rng) + 1e-5 * rng.standard_normal(70 * sr)
+    state, system = ct.system_activity(x, sr, 60.0)
+    assert state == "not_speaking"
+    assert system[-1][1] == pytest.approx(59.5, abs=0.06)
 
 
 # --- stimuli and the command ---------------------------------------------------
