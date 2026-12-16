@@ -47,6 +47,9 @@ _T = {
         "limits": "ここに出すのは、音声から測った声の有無と時刻だけです。短い声が相槌なのか、話し始めなのかといった意図は判定していません。"
                   "区間の検出にも誤差があります。音声を聞いて、区間と判定が合っているかを確かめてください。",
         "private": "このフォルダには録音の音声が入っています。元の録音と同じ扱いにしてください。",
+        "contrast": "システムの発話中のユーザの声", "continued": "話し続けた", "paused": "短く途切れて続けた",
+        "resumed_in_user_speech": "止まり、ユーザの発話中に再開", "spoke_after": "止まり、その後に発話",
+        "silent_after": "止まり、黙ったまま", "undetermined": "判定保留",
         "missing": "事象が無かったもの、採点できなかったもの",
         "none": "該当する事象はありません。",
     },
@@ -71,6 +74,11 @@ _T = {
                   "backchannel or the start of a turn is not judged. The segments have "
                   "detection errors too: listen, and check that segments and judgement fit.",
         "private": "This folder contains audio of the recordings. Handle it like the recordings.",
+        "contrast": "sound of the user while the system speaks", "continued": "went on",
+        "paused": "paused briefly",
+        "resumed_in_user_speech": "stopped, spoke again during the user's speech",
+        "spoke_after": "stopped, then spoke", "silent_after": "stopped, stayed silent",
+        "undetermined": "undetermined",
         "missing": "Without an event, or not scored",
         "none": "No such event.",
     },
@@ -491,7 +499,7 @@ def write_page(items: Sequence[Dict[str, Any]], info: Dict[str, Any], out_dir: s
     cards, listed = [], []
     for n, it in enumerate(chosen):
         t0 = max(0.0, min(it["at"], it["window"][0]) - BEFORE)
-        t1 = min(max(it["speech"]["duration"], it["at"]), it["window"][1] + AFTER)
+        t1 = min(max(it["speech"]["duration"], it["at"]), max(it["window"][1] + AFTER, it.get("until", 0.0) + 1.0))
         file = f"audio/{n:04d}.wav"
         _write_audio(it, os.path.join(out_dir, file), t0, t1)
         window = _bar(t0, t1, *it["window"], "w")

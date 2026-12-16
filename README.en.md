@@ -551,6 +551,38 @@ count). It covers reactions inside pauses only, not backchannels while the other
 `score-offline` stores the two character counts per Pause event (`reaction_chars`, `reaction_residual_chars`),
 not the transcript text.
 
+### A sound of the user while the system speaks (experimental, `fdbja contrast`)
+
+Does the system go on for a backchannel and stop for a correction or an interruption, and what does it do after it has stopped?
+Different sounds are placed at **the same position after the same prefix**.
+
+```bash
+uv run fdbja contrast-stimuli plan.csv -o stimuli/                 # 1. the user's audio
+uv run fdbja infer --config contrast.yaml                          # 2. record the system (eval_dir: stimuli, tasks: [contrast])
+uv run fdbja contrast stimuli/trials.csv --recordings stimuli/contrast_my_model_output --review review/   # 3. tabulate
+```
+
+`plan.csv` has one row per condition: `scene`, `condition`, `prefix` (wav), `at` (position in seconds), `sound` (wav; empty for
+`none`) and optionally `position` (mid-sentence, sentence end, ...) and `material` (natural, processed, ...). The conditions it is
+meant for are `none`, `backchannel`, `correction`, `fragment` (an interruption that starts with a fragment) and `interruption`.
+You supply the prefixes and the sounds. Your own two-channel recordings work with `--recordings` as well, without `infer`.
+
+- **The reference is `none`.** A stop rate alone does not tell a reaction from a turn that happened to end there. Differences are
+  taken within a scene, over the scenes scored in every condition.
+- **Only trials in which the system had been speaking for 1 s or more are scored.** Trials just after it started are tabulated
+  separately; trials in which it was not speaking are counted, not scored as 0.
+- The same window holds for every condition: went on, paused for less than 1 s, or stopped; after a stop, spoke again during the
+  user's speech, spoke after it, or stayed silent. A trial without enough recording is undetermined.
+- **A pause of less than 1 s** can be a hesitation or a quick answer to a short sound. Voice activity does not tell them apart, so
+  it is not counted as a stop, and the difference for stops and pauses together is printed next to the one for stops.
+- The stop rates under other limits are printed, and a warning says when sounds of different length are compared (the difference
+  can then be one of length).
+- Open loop: the user's audio does not react to the system. The state of a system cannot be duplicated; use `--repeats`, which are
+  averaged within their scene.
+- The conditions are the labels in `trials.csv`. **No intention is inferred from the audio**, and the words of the answer are not
+  looked at.
+- **Experimental**: not compared with listeners, not part of any ranking, and not yet tried on real systems.
+
 ### Listen to the events
 
 ```bash
