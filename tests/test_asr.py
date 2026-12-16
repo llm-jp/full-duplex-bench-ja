@@ -9,6 +9,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 import soundfile as sf
@@ -20,6 +21,7 @@ from fdbja.config import Config
 from fdbja.data.event_detection import group_chars_to_utterances, is_backchannel
 from fdbja.metrics import tor
 from fdbja.runner import run_transcribe, transcribe_file
+from fdbja.summary import asr_label, read_asr_meta
 
 
 class SubwordToCharsTest(unittest.TestCase):
@@ -169,6 +171,41 @@ class TranscribeWiringTest(unittest.TestCase):
             self.assertEqual(run_transcribe(cfg, log=lambda *_: None), 0)
             self.assertEqual(run_transcribe(cfg, overwrite=True, models=["m"],
                                             log=lambda *_: None), 2)
+            # transcripts made with another tail silence are not mixed in
+            data = {**cfg.raw, "asr": {"backend": "stub", "tail_silence_s": 1.0}}
+            tail = Config(data)
+            for kw in ({}, {"overwrite": True, "limit": 1}):
+                with self.assertRaisesRegex(ValueError, "--overwrite"):
+                    run_transcribe(tail, log=lambda *_: None, **kw)
+            _StubASR.calls.clear()
+            self.assertEqual(run_transcribe(tail, overwrite=True, log=lambda *_: None), 2)
+            self.assertEqual({c[0] for c in _StubASR.calls}, {32000})
+            self.assertEqual(run_transcribe(tail, log=lambda *_: None), 0)
+            with self.assertRaisesRegex(ValueError, "--overwrite"):
+                run_transcribe(cfg, log=lambda *_: None)
+            # a run that stops halfway leaves a record that is not taken for uniform
+            stop = {"after": 1}
+
+            def failing(self, audio, sample_rate, speaker="B"):
+                if stop["after"] == 0:
+                    raise RuntimeError("stopped")
+                stop["after"] -= 1
+                return []
+            with mock.patch.object(_StubASR, "transcribe", failing):
+                with self.assertRaisesRegex(RuntimeError, "stopped"):
+                    run_transcribe(cfg, overwrite=True, log=lambda *_: None)
+            meta = read_asr_meta(os.path.dirname(out))
+            self.assertEqual(asr_label(meta), "stub (tail_silence_s=mixed)")
+            for c in (cfg, tail):
+                with self.assertRaisesRegex(ValueError, "mixed"):
+                    run_transcribe(c, log=lambda *_: None)
+            self.assertEqual(run_transcribe(cfg, overwrite=True, log=lambda *_: None), 2)
+            self.assertEqual(asr_label(read_asr_meta(os.path.dirname(out))), "stub")
+            # a transcript whose audio is gone cannot be replaced
+            os.remove(os.path.join(eval_dir, "pause_m_output", "c2", "combined.wav"))
+            with self.assertRaisesRegex(ValueError, "no response audio"):
+                run_transcribe(tail, overwrite=True, log=lambda *_: None)
+            self.assertEqual(asr_label(read_asr_meta(os.path.dirname(out))), "stub")
 
 
 if __name__ == "__main__":

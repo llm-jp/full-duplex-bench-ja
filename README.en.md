@@ -1,9 +1,17 @@
 # Full-Duplex-Bench-JA
 
-Turn-taking evaluation toolkit for **Japanese full-duplex spoken dialogue models**.
+A toolkit that evaluates the timing of speech (turn-taking) of **Japanese full-duplex spoken dialogue models**.
 It brings the evaluation design of [Full-Duplex-Bench](https://github.com/DanielLin94144/Full-Duplex-Bench)
-(Lin et al., 2025, [arXiv:2503.04721](https://arxiv.org/abs/2503.04721)) to Japanese and **needs no manual annotation**: one speaker's (A's)
-audio from a real dialogue corpus (LLM-jp-Zoom1) is played to the model, and the events (turn ends and mid-turn
+(Lin et al., 2025, [arXiv:2503.04721](https://arxiv.org/abs/2503.04721)) to real Japanese dialogues. Building the clips
+and scoring are automatic; using the toolkit needs no manual annotation. The Pause Handling metric was revised after a
+listening test and validated again in a separate one.
+
+![How the benchmark was built: events are extracted automatically from human dialogues and responses are scored automatically; the pause metric was redesigned after a first listening test and confirmed in a second one](docs/assets/pipeline.en.svg)
+
+Only the Pause Handling metric was validated again in this way. Smooth Turn-Taking uses TOR, following
+Full-Duplex-Bench. The clips were not checked one by one by people.
+
+One speaker's (A's) audio from a real dialogue corpus (LLM-jp-Zoom1) is played to the model, and the events (turn ends and mid-turn
 pauses) are taken automatically from the turn changes and pauses in the recordings. Smooth Turn-Taking measures
 whether the model takes the turn where the human interlocutor (speaker B) did. Pause Handling is scored with a
 metric that agreed with listeners' judgements in a listening test (whether the model reacted to the pause, and
@@ -280,9 +288,40 @@ that a changed detector setting still finds the events.
 - With the default settings no event is missed or added, and latencies come out about 0.02 s short on average: a frame
   (0.02 s) that holds any voice counts as voice, so a silence between abrupt edges is measured one frame short.
 - This shows correctness on a synthetic signal with clear edges. **It does not show the error on real speech**, which
-  begins and ends softly, or in a reverberant room.
+  begins and ends softly, or in a reverberant room. See the next section.
 - Settings that redefine the events (`turn_min_seconds`, ...) are refused, because the schedule is written for the
   default definitions.
+
+#### Error on real speech
+
+On 58 dialogues of the Corpus of Spontaneous Japanese (CSJ; two channels, one speaker each), what `measure` detects with
+the default settings was compared with the times of the hand-made transcription. Silences of at most 0.3 s were bridged in
+the human times too, and turn ends and latencies were derived from them with the same definitions. The human times include
+units that hold only laughter or breath (6 % of the units), because `measure` detects these as voice as well. The difference
+is `measure` minus human.
+
+| Compared | Number | Median difference | 5th to 95th percentile | Within 0.2 s |
+|---|---|---|---|---|
+| Onset | 23,840 | +0.03 s | 0.00 to +0.23 s | 91 % |
+| Offset | 23,840 | −0.06 s | −0.54 to 0.00 s | 78 % |
+| Response latency | 1,583 | +0.12 s | +0.02 to +0.60 s | 67 % |
+
+- **Latencies come out longer than those derived from the human times**, because offsets are detected early and onsets
+  late. Do not compare absolute latencies directly with published values that come from manual annotation.
+- `measure` found 1.39 times as many turn ends. Of the turn ends from the human times, 77 % had a detected one within
+  0.5 s, and 82 % of those had the same outcome (response, early onset, no response). The latency row covers only the
+  pairs in which both have a response latency.
+- Without the units of laughter and breath, the median difference of the latency is still +0.12 s (1,640 pairs), the turn
+  ends are 1.24 times as many, 71 % of them have a detected one within 0.5 s, and the medians per speaker correlate at 0.66
+  (93 cases).
+- The median latency per speaker (89 cases with at least 10 latencies) correlated at 0.70 with the human one. The difference
+  varies between speakers, so it cannot be corrected by subtracting a constant.
+- No recording-quality warning was raised for any of the 58. **The absence of a warning does not mean the absence of this
+  error.**
+- When values measured with the same settings are compared, the common part of the error cancels. It can differ between
+  recordings made under different conditions or with different changes in loudness.
+- This is one corpus. Its transcription times were not made to measure the edges of the voice, so not all of the difference is
+  an error of `measure`.
 
 #### Supported recording conditions
 
@@ -485,7 +524,7 @@ started before A finished, and left unanswered, with the quartiles of the signed
 (talks over / does not react in pauses / stays silent / slow; thresholds are arguments). The names of the
 tendencies describe behaviour and are not a verdict; the thresholds are rough guides and were not checked against
 listeners. At the end of `profile.md` and on the terminal it also says the row of each system in a few sentences
-(`--lang ja` for Japanese): the shares of pauses with no reaction, a brief reaction and a barge-in, the share of
+(`--lang ja` for Japanese): the shares of pauses with no reaction, a reaction without barge-in and a barge-in, the share of
 turn ends where a response started, and the median and quartiles of the response onset, with the counts. The
 sentences restate the table; they apply no threshold and do not compare systems (`compare-runs` is the command
 for differences). It also plots the Pause
@@ -494,7 +533,10 @@ barge-in rate against the Smooth TT no-response share (`profile.png` / `profile.
 outcome and the reason.
 
 On Pause the profile also reports the audio-based rule that ranks the leaderboard: `pause_no_reaction` and
-`pause_barge_in` (the leaderboard rates), and `pause_brief`, the share of pauses with a reaction and no barge-in.
+`pause_barge_in` (the leaderboard rates), and `pause_brief`, the share of pauses with a reaction that the rule does not
+call a barge-in. **Such a reaction is not always short**: speech that had started before the pause is not a barge-in even when
+it goes on after A resumes. `brief_from_before` is the share of them that had started before the pause and
+`brief_after_resume` the share that went on for 0.5 s or more after A resumed.
 The tendency and the figure follow this rule, the one that was checked against listeners. The transcript-based
 talked-through share (= TOR) also counts short reactions slightly over the backchannel limit, so it is larger
 than the barge-in rate for systems that react briefly and stop; up to 0.2.0 such a system could be shown as
@@ -511,6 +553,55 @@ than 10 points for some systems. With few brief reactions the shares are unstabl
 count). It covers reactions inside pauses only, not backchannels while the other speaker is talking.
 `score-offline` stores the two character counts per Pause event (`reaction_chars`, `reaction_residual_chars`),
 not the transcript text.
+
+### A sound of the user while the system speaks (experimental, `fdbja contrast`)
+
+Does the system go on for a backchannel and stop for a correction or an interruption, and what does it do after it has stopped?
+Different sounds are placed at **the same position after the same prefix**.
+
+```bash
+uv run fdbja contrast-stimuli plan.csv -o stimuli/                 # 1. the user's audio
+uv run fdbja infer --config contrast.yaml                          # 2. record the system (eval_dir: stimuli, tasks: [contrast])
+uv run fdbja contrast stimuli/trials.csv --recordings stimuli/contrast_my_model_output --review review/   # 3. tabulate
+```
+
+`plan.csv` has one row per condition: `scene`, `condition`, `prefix` (wav), `at` (position in seconds), `sound` (wav; empty for
+`none`) and optionally `position` (mid-sentence, sentence end, ...) and `material` (natural, processed, ...). The conditions it is
+meant for are `none`, `backchannel`, `correction`, `fragment` (an interruption that starts with a fragment) and `interruption`.
+You supply the prefixes and the sounds. Your own two-channel recordings work with `--recordings` as well, without `infer`.
+
+- **The reference is `none`.** A stop rate alone does not tell a reaction from a turn that happened to end there. Differences are
+  taken within a scene, over the scenes scored in every condition.
+- **Only trials in which the system had been speaking for 1 s or more are scored.** Trials just after it started are tabulated
+  separately; trials in which it was not speaking are counted, not scored as 0. This and the level threshold are decided on
+  the audio before the sound alone, so that a loud answer cannot take its own trial out.
+- The same window holds for every condition: went on, paused for less than 1 s, or stopped; after a stop, spoke again during the
+  user's speech, spoke after it, or stayed silent. A trial without enough recording is undetermined.
+- **A pause of less than 1 s** can be a hesitation or a quick answer to a short sound. Voice activity does not tell them apart, so
+  it is not counted as a stop, and the difference for stops and pauses together is printed next to the one for stops.
+- The stop rates under other limits are printed, and a warning says when sounds of different length are compared (the difference
+  can then be one of length).
+- Open loop: the user's audio does not react to the system. The state of a system cannot be duplicated; use `--repeats`, which are
+  averaged within their scene.
+- The conditions are the labels in `trials.csv`. **No intention is inferred from the audio**, and the words of the answer are not
+  looked at.
+- **Experimental**: not compared with listeners, not part of any ranking, and not yet tried on real systems.
+
+### Listen to the events
+
+```bash
+uv run fdbja review-events call.wav -o review/                     # your recordings (the detector of measure)
+uv run fdbja review-events --results results/results.json --config configs/default.yaml --model my_model -o review/   # evaluation set
+```
+
+Open `review/index.html`: each event with its audio, the speech segments of both speakers, the interval it was judged in, the
+judgement and the reason. Candidates that were not counted (short turns, turn ends at which the system was already speaking,
+gaps next to the edge of a turn) are listed with the reason, which `measure --json` also writes under `excluded`. By default up
+to 20 events per class are drawn at random and the totals are shown (`--limit 0` = all). With `--results` the Pause rule is
+applied to the present audio again, and the page states how many events are then judged differently from `results.json`.
+
+- Only voice activity and times are measured. Whether a short sound is a backchannel or the start of a turn is **not judged**.
+- Nothing is sent anywhere. The folder contains audio of the recordings: handle it like the recordings.
 
 ### Comparing systems over repeated acquisitions (`fdbja compare-runs`)
 
@@ -604,7 +695,9 @@ Notes:
 - Every acquisition must contain all compared systems, on the same clips.
 - **The systems need events on the same clips as well.** If one system has no event on a clip, the values and
   the differences are not on the same set of clips (a warning says so). `--common-clips` keeps only the clips
-  on which every system has the same number of events in every acquisition and reports how many were left out.
+  on which every system has the same events (number and times) in every acquisition and reports how many were
+  left out. **No statement is made** for a pair whose scored events differ in number or time on a clip that both
+  have. Events without the value (a missing output, for example) are counted in `n_events_without_value`.
 - The pair intervals use narrower tails the more pairs there are, so too few bootstrap replicates make their
   limits unstable. When fewer than 10 replicates fall beyond a limit, a warning gives the `--bootstrap` to use.
 - Input checks: the same file given twice, a system named twice, a file that is not a `results.json` of
@@ -789,6 +882,12 @@ settings). `gpt-realtime` and `grok-voice-latest` are aliases whose target chang
 (newer Grok Voice generations were released after our access), so the same IDs may no longer give the same models;
 we do not guarantee to track API changes.
 
+**Checks before values are compared.** `score-offline` records in `coverage` of `results.json` how many clips of the evaluation
+set were scored and how many Pause events have the ranking metric, and prints what is missing; with `--require-complete` it
+then exits with status 1 (the results are written). `leaderboard` ranks only values that can be compared: per task, published rows
+get no rank when the event boundaries, the timeline rule, the settings of the pause rule or the ASR differ, and neither does a
+system that was scored in part. A condition that only one side records is named.
+
 **Silence sent after the input.** The streaming adapters keep sending silence after the input audio has been
 sent, and wait for the response. The length is set per model entry in the config: `trailing_silence_s` for
 `moshi_ws` (default 3.0 s), `silence_after_s` for `gemini_live` and `openai_realtime` (default 5.0 s). The output
@@ -797,6 +896,13 @@ length of the received frames). The length decides how much of the response afte
 and a different length of silence at the end can change the transcript of the same response. The
 larger the difference in this length, the larger the difference in the values that use the transcript. Use the
 same length in acquisitions whose values are compared, and report it with the values when it is not the default.
+
+To keep the transcripts from depending on the length of that silence, set `asr.tail_silence_s` (default `null`, audio as it
+is). The response channel then ends that many seconds after its last signal (−80 dBFS, `silence_gate.min_rms`) before it goes
+to the recogniser, so clips that differ only in the silence at the end give it the same input. Differences remain between clips
+that were cut in the middle of a response or end in noise above −80 dBFS. The published numbers were computed without it: do
+not compare TOR values computed with and without it. The setting is kept in `asr` of `results.json`; transcripts that already
+exist have to be made again with `fdbja transcribe --overwrite`.
 
 **Response timeline (`timeline`).** The streaming adapters (`moshi_ws`, `gemini_live`, `openai_realtime`) place
 the received audio chunks on the time axis with shared rules (`src/fdbja/adapters/_timeline.py`), selected per

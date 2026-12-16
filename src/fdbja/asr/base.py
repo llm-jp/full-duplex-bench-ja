@@ -89,6 +89,33 @@ def frame_rms(audio: np.ndarray, sample_rate: int, frame_s: float = 0.05) -> np.
     return np.sqrt((x[:n * hop].reshape(n, hop) ** 2).mean(axis=1))
 
 
+def set_tail_silence(audio: np.ndarray, sample_rate: int, tail_s: float,
+                     min_rms: float = 1e-4, frame_s: float = 0.05) -> np.ndarray:
+    """Make a mono signal end ``tail_s`` seconds after its last frame with signal.
+
+    Longer trailing silence is cut, shorter silence is filled with zeros.
+    Recognisers that split long audio at its silences return different text for
+    the same response when only the silence at the end of the clip differs; after
+    this step such clips give the recogniser identical samples. A frame has
+    signal when its RMS reaches ``min_rms``, the fixed threshold of
+    :func:`silence_gate` (a threshold relative to the clip would itself depend
+    on the length of the silence). A signal without any such frame is returned
+    unchanged.
+    """
+    if not np.isfinite(tail_s) or tail_s < 0:
+        raise ValueError(f"tail_silence_s must be a number >= 0, got {tail_s!r}")
+    x = np.asarray(audio)
+    hop = max(1, int(round(frame_s * sample_rate)))
+    # the last, partial frame counts as if zeros followed it
+    padded = np.concatenate([x, np.zeros(-len(x) % hop, dtype=x.dtype)])
+    active = np.flatnonzero(frame_rms(padded, sample_rate, frame_s) >= min_rms)
+    if len(active) == 0:
+        return audio
+    end = (int(active[-1]) + 1) * hop + int(round(tail_s * sample_rate))
+    return np.ascontiguousarray(
+        np.concatenate([padded[:end], np.zeros(max(0, end - len(padded)), dtype=x.dtype)]))
+
+
 def silence_gate(audio: np.ndarray, sample_rate: int, items_fn,
                  min_rms: float = 1e-4, drop_unvoiced_items: bool = False,
                  frame_s: float = 0.05, rel_threshold: float = 0.05

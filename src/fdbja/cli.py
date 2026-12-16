@@ -25,6 +25,14 @@ Outside the benchmark (no config, no transcript, numpy + soundfile only):
     measure      : timing statistics of any two-channel recording (user on
                    one channel, system on the other); with --profile, scores
                    against a reference profile
+    review-events: a local page with the audio, both speakers' speech segments,
+                   the judgement and its reason for each event, and the
+                   candidates that were not counted (recordings, or the
+                   results of score-offline)
+    contrast-stimuli / contrast (experimental): the same user audio with
+                   nothing, a backchannel, a short correction or an
+                   interruption at the same position while the system speaks;
+                   how often the system stops, goes on, resumes and speaks again
     make-profile : build a reference profile from two-channel human-human
                    recordings (language / relationship / situation / medium)
     measure-contexts: one system in several dialogue contexts (task, scene,
@@ -120,6 +128,10 @@ def main(argv=None) -> int:
                    help="score only the first N clips per task (debug)")
     p.add_argument("--model", nargs="+", default=None,
                    help="only these model names from the config")
+    p.add_argument("--require-complete", action="store_true",
+                   help="exit with status 1 when a clip of the evaluation set was not scored "
+                        "or a Pause event has no value of the ranking metric (the results "
+                        "are written all the same)")
 
     p = sub.add_parser("leaderboard",
                        help="rank the systems of a summary.json like the leaderboard page")
@@ -245,8 +257,8 @@ def main(argv=None) -> int:
     p.add_argument("--no-correction", action="store_true",
                    help="do not widen the pair intervals for the number of pairs")
     p.add_argument("--common-clips", action="store_true",
-                   help="use only the clips for which every system has the same number "
-                        "of events in every acquisition")
+                   help="use only the clips for which every system has the same events "
+                        "(number and times) in every acquisition")
     p.add_argument("--project", type=int, nargs="*", default=None, metavar="K",
                    help="numbers of acquisitions for which the half-width of each "
                         "difference is projected (default: 3 5 8 12 20; none to skip)")
@@ -324,6 +336,71 @@ def main(argv=None) -> int:
     p.add_argument("-o", "--out", required=True, help="output profile JSON")
 
     p = sub.add_parser(
+        "review-events",
+        help="write a local page to listen to the events and see why each was judged as it was",
+        description="Give recordings (the events of fdbja measure) or --results with --config "
+                    "(the events of score-offline). Writes index.html, events.json and "
+                    "audio/ to a new folder. Nothing is uploaded; the folder contains audio "
+                    "of the recordings.")
+    p.add_argument("audio", nargs="*",
+                   help="two-channel recording(s) or directories, as for fdbja measure")
+    p.add_argument("--system", default=None,
+                   help="the system's mono recording (with one mono recording of the user)")
+    p.add_argument("--user-channel", type=int, default=0)
+    p.add_argument("--system-channel", type=int, default=None)
+    p.add_argument("--profile", default=None, help="as for fdbja measure")
+    p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                   help="detection setting, as for fdbja measure (repeatable)")
+    p.add_argument("--results", default=None, help="results.json of score-offline")
+    p.add_argument("--config", default=None, help="the config it was scored with")
+    p.add_argument("--model", nargs="+", default=None, help="only these systems (--results)")
+    p.add_argument("--limit", type=int, default=20, metavar="N",
+                   help="events shown per kind and judgement, drawn at random (default 20; "
+                        "0 = all)")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--lang", choices=["en", "ja"], default="en")
+    p.add_argument("-o", "--out", required=True, help="new folder to write")
+
+    p = sub.add_parser(
+        "contrast-stimuli",
+        help="experimental: user audio with different sounds at the same position",
+        description="PLAN is a CSV with the columns scene, condition (none, backchannel, "
+                    "correction, fragment, interruption, ...), prefix (wav), at (seconds), "
+                    "sound (wav; empty for none) and optionally position and material. Writes "
+                    "contrast/*.wav for `fdbja infer` (tasks: [contrast]) and trials.csv.")
+    p.add_argument("plan")
+    p.add_argument("--tail", type=float, default=8.0,
+                   help="seconds after the longest sound of a scene (default 8)")
+    p.add_argument("--repeats", type=int, default=1, help="trials per scene and condition")
+    p.add_argument("-o", "--out", required=True, help="new folder to write")
+
+    p = sub.add_parser(
+        "contrast",
+        help="experimental: does the system stop for a sound of the user, and for which",
+        description="Counts, per condition of the trial table, the trials in which the system "
+                    "was speaking at the onset, and whether it stopped, went on, spoke again "
+                    "during the user's speech or after it; differences from the trials "
+                    "without a sound at the same position.")
+    p.add_argument("trials", help="trials.csv of contrast-stimuli, or your own table")
+    p.add_argument("--recordings", default=None,
+                   help="folder with <clip>/combined.wav or <clip>.wav (user and system on two "
+                        "channels); default: the column audio of the table")
+    p.add_argument("--user-channel", type=int, default=0)
+    p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                   help="detection setting, as for fdbja measure (repeatable)")
+    for name, text in (("speaking-seconds", "speech before the onset that counts as speaking"),
+                       ("stop-window", "the speech must end within this time of the onset"),
+                       ("stop-silence", "silence that makes it a stop"),
+                       ("response-window", "time after the user's sound and the stop in which "
+                                           "the system speaks again")):
+        p.add_argument("--" + name, type=float, default=None, help=text + " (seconds)")
+    p.add_argument("--level", type=float, default=0.95, help="confidence level")
+    p.add_argument("--lang", choices=["en", "ja"], default="en")
+    p.add_argument("--json", default=None, help="write the result and every trial")
+    p.add_argument("--review", default=None, metavar="DIR",
+                   help="also write a page with the audio and the reason of every trial")
+
+    p = sub.add_parser(
         "measure-contexts",
         help="one system in several dialogue contexts (task, scene, persona, "
              "relationship): its timing next to the human recordings of each context, "
@@ -358,6 +435,22 @@ def main(argv=None) -> int:
 
     if args.command == "measure":
         return _cmd_measure(args)
+
+    if args.command == "review-events":
+        return _cmd_review_events(args)
+
+    if args.command == "contrast-stimuli":
+        from fdbja import contrast
+        try:
+            path = contrast.make_stimuli(args.plan, args.out, args.tail, args.repeats)
+        except (ValueError, OSError) as e:
+            print(f"fdbja contrast-stimuli: {e}", file=sys.stderr)
+            return 2
+        print(f"[fdbja] wrote {path}", file=sys.stderr)
+        return 0
+
+    if args.command == "contrast":
+        return _cmd_contrast(args)
 
     if args.command == "measure-contexts":
         return _cmd_measure_contexts(args)
@@ -419,7 +512,10 @@ def main(argv=None) -> int:
         extra = write_summary(results, config.output_dir)
         print(report.format_table(results))
         print(f"\n[fdbja] wrote {path}, " + ", ".join(extra), file=sys.stderr)
-        return 0
+        gaps = report.incomplete(results)
+        for g in gaps:
+            print(f"[fdbja] incomplete: {g}", file=sys.stderr)
+        return 1 if gaps and args.require_complete else 0
 
     if args.command == "leaderboard":
         import json
@@ -539,6 +635,83 @@ def _cmd_measure(args) -> int:
     return 0
 
 
+def _cmd_contrast(args) -> int:
+    import json
+    import os
+    from dataclasses import asdict
+
+    from fdbja import contrast as ct
+    from fdbja import event_review as er
+    from fdbja.measurement import parse_settings
+
+    given = {k: getattr(args, k) for k in asdict(ct.DEFAULT_CONTRAST)
+             if getattr(args, k) is not None}
+    try:
+        if any(not 0 < v < float("inf") for v in given.values()):
+            raise ValueError("the times must be positive")
+        if not 0 < args.level < 1:
+            raise ValueError("--level must be between 0 and 1")
+        cfg = ct.ContrastConfig(**given)
+        rows, notes = ct.score_trials(
+            ct.read_trials(args.trials), os.path.dirname(os.path.abspath(args.trials)),
+            args.recordings, parse_settings(args.set) if args.set else None, cfg,
+            args.user_channel)
+        result = ct.summarise(rows, cfg, args.level)
+        result["warnings"] = notes + result["warnings"]
+        print(ct.format_report(result, args.lang))
+        if args.json:
+            with open(args.json, "w", encoding="utf-8") as f:
+                json.dump({**result, "trials": [{k: v for k, v in r.items()
+                                                 if k not in ("path", "quality")}
+                                                for r in rows]},
+                          f, ensure_ascii=False, indent=1)
+                f.write("\n")
+            print(f"[fdbja] wrote {args.json}", file=sys.stderr)
+        if args.review:
+            items, info = ct.review_items(rows, cfg, args.lang, args.user_channel)
+            path = er.write_page(items, info, args.review, args.lang, limit=0)
+            print(f"[fdbja] wrote {path}; it contains audio of the recordings", file=sys.stderr)
+    except (ValueError, OSError) as e:
+        print(f"fdbja contrast: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def _cmd_review_events(args) -> int:
+    import json
+
+    from fdbja import event_review as er
+
+    if bool(args.audio) == bool(args.results) or bool(args.results) != bool(args.config):
+        print("fdbja review-events: give recordings, or --results together with --config",
+              file=sys.stderr)
+        return 2
+    if args.system and len(args.audio) != 1:
+        print("fdbja review-events: --system goes with one recording of the user",
+              file=sys.stderr)
+        return 2
+    try:
+        if args.results:
+            with open(args.results, encoding="utf-8") as f:
+                results = json.load(f)
+            items, info = er.from_results(results, Config.load(args.config), args.lang,
+                                          args.model)
+        else:
+            from fdbja.measurement import parse_settings
+            items, info = er.from_recordings(
+                args.audio[0] if args.system else args.audio, args.system, args.lang,
+                user_channel=args.user_channel, system_channel=args.system_channel,
+                profile=args.profile,
+                config=parse_settings(args.set) if args.set else None)
+        path = er.write_page(items, info, args.out, args.lang, args.limit, args.seed)
+    except (ValueError, FileNotFoundError) as e:
+        print(f"fdbja review-events: {e}", file=sys.stderr)
+        return 2
+    print(f"[fdbja] wrote {path} ({len(items)} events and candidates); it contains audio of "
+          "the recordings", file=sys.stderr)
+    return 0
+
+
 def _cmd_self_check(args) -> int:
     import json
 
@@ -623,7 +796,8 @@ def _cmd_transcribe(args) -> int:
         for wav in args.wav:
             stem = os.path.splitext(os.path.basename(wav))[0]
             out = os.path.join(out_dir, stem + ".json")
-            items = transcribe_channels(asr, wav, out, args.channel, speakers, gate=gate)
+            items = transcribe_channels(asr, wav, out, args.channel, speakers, gate=gate,
+                                        tail_silence_s=asr_cfg.get("tail_silence_s"))
             print(f"[fdbja] {wav} -> {out} ({len(items)} chars)", file=sys.stderr)
         return 0
 

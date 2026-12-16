@@ -108,6 +108,10 @@ asr:
   # recognisers hallucinate on digital silence. drop_unvoiced_items also drops characters whose
   # span has no voiced frame (off: the published numbers were computed without it).
   silence_gate: {min_rms: 1.0e-4, drop_unvoiced_items: false}
+  # Seconds of silence after the last signal of the channel (longer is cut, shorter is filled with
+  # zeros). Without it, the length of the silence at the end of a clip can change the transcript.
+  # null = audio as it is: the published numbers were computed that way. Use e.g. 1.0 for new work.
+  tail_silence_s: null
 
 metrics:
   tor:

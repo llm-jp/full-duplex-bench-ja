@@ -1,0 +1,179 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 520" width="1240" height="520" role="img" aria-labelledby="t d" lang="en" font-family="'Hiragino Sans','Noto Sans JP','Noto Sans CJK JP','Yu Gothic',Meiryo,'Helvetica Neue',Arial,sans-serif"><title id="t">How Full-Duplex-Bench-JA was built</title><desc id="d">Events are extracted automatically from human dialogues and model responses are scored automatically. The pause metric was redesigned after a first listening test and confirmed in a second one.</desc><defs>
+<marker id="b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.2" markerHeight="5.2" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#2b6cb0"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.2" markerHeight="5.2" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#8e2a7e"/></marker>
+<marker id="o" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.2" markerHeight="5.2" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#c8590b"/></marker>
+</defs><rect x="1" y="1" width="1238" height="518" rx="14" fill="#fff" stroke="#cbd5e0"/>
+<rect x="24" y="34" width="206" height="150" rx="10" fill="#f7fafc" stroke="#a0aec0" stroke-width="1.6"/>
+<text x="127" y="64" font-size="17" fill="#1a202c" font-weight="700" text-anchor="middle">Human dialogues</text>
+<line x1="48" x2="48" y1="91" y2="101" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="53" x2="53" y1="87" y2="105" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="58" x2="58" y1="83" y2="109" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="63" x2="63" y1="88" y2="104" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="68" x2="68" y1="85" y2="107" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="73" x2="73" y1="90" y2="102" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="78" x2="78" y1="84" y2="108" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="83" x2="83" y1="87" y2="105" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="88" x2="88" y1="91" y2="101" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="93" x2="93" y1="87" y2="105" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="98" x2="98" y1="83" y2="109" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="103" x2="103" y1="88" y2="104" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="108" x2="108" y1="85" y2="107" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="113" x2="113" y1="90" y2="102" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="118" x2="118" y1="84" y2="108" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="123" x2="123" y1="95" y2="97" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="128" x2="128" y1="95" y2="97" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="133" x2="133" y1="95" y2="97" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="138" x2="138" y1="95" y2="97" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="143" x2="143" y1="95" y2="97" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="148" x2="148" y1="85" y2="107" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="153" x2="153" y1="90" y2="102" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="158" x2="158" y1="84" y2="108" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="163" x2="163" y1="87" y2="105" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="168" x2="168" y1="91" y2="101" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="173" x2="173" y1="87" y2="105" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="178" x2="178" y1="95" y2="97" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="183" x2="183" y1="95" y2="97" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="188" x2="188" y1="95" y2="97" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="193" x2="193" y1="95" y2="97" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="198" x2="198" y1="95" y2="97" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="203" x2="203" y1="95" y2="97" stroke="#2b6cb0" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="48" x2="48" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="53" x2="53" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="58" x2="58" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="63" x2="63" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="68" x2="68" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="73" x2="73" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="78" x2="78" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="83" x2="83" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="88" x2="88" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="93" x2="93" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="98" x2="98" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="103" x2="103" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="108" x2="108" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="113" x2="113" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="118" x2="118" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="123" x2="123" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="128" x2="128" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="133" x2="133" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="138" x2="138" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="143" x2="143" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="148" x2="148" y1="117" y2="139" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="153" x2="153" y1="122" y2="134" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="158" x2="158" y1="116" y2="140" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="163" x2="163" y1="119" y2="137" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="168" x2="168" y1="123" y2="133" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="173" x2="173" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="178" x2="178" y1="127" y2="129" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="183" x2="183" y1="120" y2="136" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="188" x2="188" y1="117" y2="139" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="193" x2="193" y1="122" y2="134" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="198" x2="198" y1="116" y2="140" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="203" x2="203" y1="119" y2="137" stroke="#c8590b" stroke-width="2.4" stroke-linecap="round"/>
+<text x="127" y="158" font-size="13.5" fill="#4a5568" font-weight="400" text-anchor="middle">LLM-jp-Zoom1</text>
+<text x="127" y="175" font-size="12.5" fill="#4a5568" font-weight="400" text-anchor="middle">one channel per speaker</text>
+<path d="M236 109 H366" fill="none" stroke="#2b6cb0" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#b)"/>
+<circle cx="301.0" cy="51" r="11" fill="#2b6cb0"/>
+<text x="301.0" y="56" font-size="14" fill="#fff" font-weight="700" text-anchor="middle">1</text>
+<text x="301.0" y="78" font-size="14" fill="#2b6cb0" font-weight="700" text-anchor="middle">Automatic</text>
+<text x="301.0" y="96" font-size="14" fill="#2b6cb0" font-weight="700" text-anchor="middle">event extraction</text>
+<rect x="372" y="34" width="200" height="150" rx="10" fill="#f7fafc" stroke="#a0aec0" stroke-width="1.6"/>
+<text x="472" y="64" font-size="17" fill="#1a202c" font-weight="700" text-anchor="middle">Evaluation clips</text>
+<rect x="382" y="77" width="180" height="36" rx="6" fill="#ebf4ff" stroke="#bcd3ee"/>
+<text x="392" y="100" font-size="12" fill="#1a202c" font-weight="600" text-anchor="start">Pause Handling</text>
+<text x="555" y="100" font-size="13.5" fill="#2b6cb0" font-weight="700" text-anchor="end">240</text>
+<rect x="382" y="118" width="180" height="36" rx="6" fill="#ebf4ff" stroke="#bcd3ee"/>
+<text x="392" y="141" font-size="12" fill="#1a202c" font-weight="600" text-anchor="start">Smooth Turn-Taking</text>
+<text x="555" y="141" font-size="13.5" fill="#2b6cb0" font-weight="700" text-anchor="end">197</text>
+<text x="472" y="173" font-size="12.5" fill="#4a5568" font-weight="400" text-anchor="middle">number of scored events</text>
+<path d="M578 109 H700" fill="none" stroke="#2b6cb0" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#b)"/>
+<circle cx="639.0" cy="51" r="11" fill="#2b6cb0"/>
+<text x="639.0" y="56" font-size="14" fill="#fff" font-weight="700" text-anchor="middle">2</text>
+<text x="639.0" y="78" font-size="14" fill="#2b6cb0" font-weight="700" text-anchor="middle">Play speaker A</text>
+<text x="639.0" y="96" font-size="14" fill="#2b6cb0" font-weight="700" text-anchor="middle">to the model</text>
+<rect x="706" y="34" width="196" height="150" rx="10" fill="#f7fafc" stroke="#a0aec0" stroke-width="1.6"/>
+<text x="804" y="64" font-size="17" fill="#1a202c" font-weight="700" text-anchor="middle">Model responses</text>
+<line x1="726" x2="726" y1="101" y2="103" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="731" x2="731" y1="101" y2="103" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="736" x2="736" y1="101" y2="103" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="741" x2="741" y1="101" y2="103" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="746" x2="746" y1="101" y2="103" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="751" x2="751" y1="101" y2="103" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="756" x2="756" y1="101" y2="103" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="761" x2="761" y1="101" y2="103" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="766" x2="766" y1="101" y2="103" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="771" x2="771" y1="101" y2="103" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="776" x2="776" y1="89" y2="115" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="781" x2="781" y1="94" y2="110" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="786" x2="786" y1="91" y2="113" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="791" x2="791" y1="96" y2="108" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="796" x2="796" y1="90" y2="114" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="801" x2="801" y1="93" y2="111" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="806" x2="806" y1="101" y2="103" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="811" x2="811" y1="101" y2="103" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="816" x2="816" y1="89" y2="115" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="821" x2="821" y1="94" y2="110" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="826" x2="826" y1="91" y2="113" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="831" x2="831" y1="96" y2="108" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="836" x2="836" y1="90" y2="114" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="841" x2="841" y1="93" y2="111" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="846" x2="846" y1="97" y2="107" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="851" x2="851" y1="93" y2="111" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="856" x2="856" y1="89" y2="115" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="861" x2="861" y1="94" y2="110" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="866" x2="866" y1="101" y2="103" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="871" x2="871" y1="101" y2="103" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="876" x2="876" y1="101" y2="103" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<line x1="881" x2="881" y1="101" y2="103" stroke="#8e2a7e" stroke-width="2.4" stroke-linecap="round"/>
+<text x="804" y="146" font-size="13" fill="#4a5568" font-weight="400" text-anchor="middle">speech while listening,</text>
+<text x="804" y="164" font-size="13" fill="#4a5568" font-weight="400" text-anchor="middle">on the same timeline</text>
+<path d="M908 109 H1040" fill="none" stroke="#2b6cb0" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#b)"/>
+<circle cx="974.0" cy="51" r="11" fill="#2b6cb0"/>
+<text x="974.0" y="56" font-size="14" fill="#fff" font-weight="700" text-anchor="middle">3</text>
+<text x="974.0" y="78" font-size="14" fill="#2b6cb0" font-weight="700" text-anchor="middle">Automatic</text>
+<text x="974.0" y="96" font-size="14" fill="#2b6cb0" font-weight="700" text-anchor="middle">timing scores</text>
+<path d="M1048 48 V172 A83 15 0 0 0 1214 172 V48" fill="#e6f6ec" stroke="#2f855a" stroke-width="2"/><ellipse cx="1131" cy="48" rx="83" ry="15" fill="#c9ecd6" stroke="#2f855a" stroke-width="2"/>
+<text x="1131" y="96" font-size="18" fill="#1a202c" font-weight="700" text-anchor="middle">Full-Duplex-</text>
+<text x="1131" y="118" font-size="18" fill="#1a202c" font-weight="700" text-anchor="middle">Bench-JA</text>
+<text x="1131" y="146" font-size="13" fill="#4a5568" font-weight="400" text-anchor="middle">2 tasks, 437 events</text>
+<rect x="24" y="252" width="1192" height="212" rx="12" fill="#fffaf3" stroke="#f3c99b" stroke-dasharray="6 5"/>
+<text x="88" y="279" font-size="16" fill="#c8590b" font-weight="700" text-anchor="start">Human judgements revise and confirm the metric (human in the loop)</text>
+<path d="M804 188 V222 H66 V293" fill="none" stroke="#c8590b" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#o)"/>
+<text x="435" y="214" font-size="14" fill="#c8590b" font-weight="700" text-anchor="middle">Compare two systems' responses to the same event</text>
+<rect x="44" y="298" width="318" height="148" rx="10" fill="#fff" stroke="#c8590b" stroke-width="2"/>
+<circle cx="68" cy="325" r="11" fill="#c8590b"/>
+<text x="68" y="330" font-size="14" fill="#fff" font-weight="700" text-anchor="middle">4</text>
+<circle cx="338" cy="316.0" r="5.5" fill="#c8590b"/><path d="M328.0 334.0 a10.0 11.0 0 0 1 20.0 0 z" fill="#c8590b"/>
+<circle cx="316" cy="319.4" r="4.4" fill="#c8590b"/><path d="M308.0 333.8 a8.0 8.8 0 0 1 16.0 0 z" fill="#c8590b"/>
+<text x="87" y="331" font-size="16.5" fill="#c8590b" font-weight="700" text-anchor="start">Listening test 1</text>
+<text x="203.0" y="366" font-size="14" fill="#4a5568" font-weight="400" text-anchor="middle">“Which is more natural?” 150 submissions</text>
+<text x="203.0" y="392" font-size="14" fill="#1a202c" font-weight="700" text-anchor="middle">Pause TOR pointed opposite</text>
+<text x="203.0" y="418" font-size="14" fill="#1a202c" font-weight="700" text-anchor="middle">to the listeners' choices</text>
+<rect x="474" y="298" width="292" height="148" rx="10" fill="#fff" stroke="#8e2a7e" stroke-width="2"/>
+<circle cx="498" cy="325" r="11" fill="#8e2a7e"/>
+<text x="498" y="330" font-size="14" fill="#fff" font-weight="700" text-anchor="middle">5</text>
+<text x="517" y="331" font-size="16.5" fill="#8e2a7e" font-weight="700" text-anchor="start">New pause metric</text>
+<text x="620.0" y="366" font-size="14" fill="#1a202c" font-weight="700" text-anchor="middle">share with no reaction</text>
+<text x="620.0" y="392" font-size="14" fill="#1a202c" font-weight="700" text-anchor="middle">+ share with a barge-in</text>
+<text x="620.0" y="418" font-size="14" fill="#4a5568" font-weight="400" text-anchor="middle">lower = closer to the listeners</text>
+<rect x="898" y="298" width="300" height="148" rx="10" fill="#fff" stroke="#c8590b" stroke-width="2"/>
+<circle cx="922" cy="325" r="11" fill="#c8590b"/>
+<text x="922" y="330" font-size="14" fill="#fff" font-weight="700" text-anchor="middle">6</text>
+<circle cx="1174" cy="316.0" r="5.5" fill="#c8590b"/><path d="M1164.0 334.0 a10.0 11.0 0 0 1 20.0 0 z" fill="#c8590b"/>
+<circle cx="1152" cy="319.4" r="4.4" fill="#c8590b"/><path d="M1144.0 333.8 a8.0 8.8 0 0 1 16.0 0 z" fill="#c8590b"/>
+<text x="941" y="331" font-size="16.5" fill="#c8590b" font-weight="700" text-anchor="start">Listening test 2</text>
+<text x="1048.0" y="366" font-size="14" fill="#4a5568" font-weight="400" text-anchor="middle">84 new response pairs, 42 listeners</text>
+<text x="1048.0" y="392" font-size="14" fill="#4a5568" font-weight="400" text-anchor="middle">criteria fixed in advance</text>
+<text x="1048.0" y="418" font-size="14" fill="#1a202c" font-weight="700" text-anchor="middle">rank correlation ρ = 0.857</text>
+<path d="M364 372.0 H467" fill="none" stroke="#c8590b" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#o)"/>
+<text x="415" y="361.0" font-size="13.5" fill="#c8590b" font-weight="700" text-anchor="middle">findings</text>
+<path d="M768 372.0 H891" fill="none" stroke="#8e2a7e" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#p)"/>
+<text x="829" y="361.0" font-size="13.5" fill="#8e2a7e" font-weight="700" text-anchor="middle">confirm</text>
+<path d="M1131 296 V193" fill="none" stroke="#c8590b" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#o)"/>
+<text x="1119" y="229" font-size="15" fill="#c8590b" font-weight="700" text-anchor="end">✓ used for ranking</text>
+<line x1="44" x2="70" y1="491" y2="491" stroke="#2b6cb0" stroke-width="4"/>
+<text x="78" y="496" font-size="13.5" fill="#4a5568" font-weight="400" text-anchor="start">automatic</text>
+<line x1="244" x2="270" y1="491" y2="491" stroke="#c8590b" stroke-width="4"/>
+<text x="278" y="496" font-size="13.5" fill="#4a5568" font-weight="400" text-anchor="start">human judgement</text>
+<line x1="444" x2="470" y1="491" y2="491" stroke="#8e2a7e" stroke-width="4"/>
+<text x="478" y="496" font-size="13.5" fill="#4a5568" font-weight="400" text-anchor="start">metric design</text>
+</svg>

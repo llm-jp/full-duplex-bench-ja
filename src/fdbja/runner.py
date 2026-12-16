@@ -113,7 +113,7 @@ def score_offline(config: Config, limit: int = 0,
     including ``offline`` and adapters this installation cannot build:
     scoring reads only files). ``models`` restricts it to these names."""
     from fdbja.response_check import recorded_timeline
-    from fdbja.summary import read_asr_meta
+    from fdbja.summary import asr_label, read_asr_meta
 
     eval_dir = config.eval_dir
     layout = config.layout()
@@ -155,8 +155,10 @@ def score_offline(config: Config, limit: int = 0,
     det_params = {t: config.detector_params(t) for t in tasks}
 
     rows: List[Dict[str, Any]] = []   # per-event joined records
+    clips_seen: Dict[str, Any] = {}   # task/model -> (clips of the set, clips scored)
     for task in tasks:
         clip_ids = _clip_ids(eval_dir, task, layout)
+        n_in_set = len(clip_ids)          # --limit scores a part of the set
         if limit:
             clip_ids = clip_ids[:limit]
         for model in models:
@@ -181,7 +183,7 @@ def score_offline(config: Config, limit: int = 0,
                     continue
                 if n_done == 0:
                     meta = read_asr_meta(os.path.dirname(asr_json))
-                    asr_backends[f"{task}/{mname}"] = meta and meta.get("backend")
+                    asr_backends[f"{task}/{mname}"] = asr_label(meta)
                     # the timeline rule of the scored audio, from the reception
                     # record of the first scored clip (check-responses looks at
                     # every clip)
@@ -240,7 +242,9 @@ def score_offline(config: Config, limit: int = 0,
                     if boundary is not None and task in boundary["tasks"]:
                         row["vapd_boundary"] = None if bstat is None else bstat["mean_dkl"]
                     if pr_cfg is not None and task == "pause":
-                        for k in ("no_response", "interrupt", "pause_response"):
+                        for k in ("no_response", "interrupt", "pause_response",
+                                  "reaction_from_before", "reaction_seconds",
+                                  "reaction_after_resume"):
                             row[k] = None if prj is None else prj[k]
                         # what the reaction says, as counts only (no transcript text
                         # in the results): characters of the reaction and those left
@@ -279,6 +283,7 @@ def score_offline(config: Config, limit: int = 0,
                         row["jsd"] = tr.get("jsd")
                     rows.append(row)
                 n_done += 1
+            clips_seen[f"{task}/{mname}"] = (n_in_set, n_done)
             msg = f"[{task}/{mname}] scored {n_done} clips"
             if n_wav_only:
                 msg += (f" ({n_wav_only} with combined.wav but no transcript: "
@@ -288,7 +293,7 @@ def score_offline(config: Config, limit: int = 0,
             log(msg)
 
     return _aggregate(rows, config, models=models, asr_backends=asr_backends,
-                      vap_path=vap_path, timelines=timelines)
+                      vap_path=vap_path, timelines=timelines, clips_seen=clips_seen)
 
 
 #: ``infer`` stops a model after this many clips in a row failed (wrong key, server down)
@@ -407,7 +412,7 @@ def run_transcribe(config: Config, limit: int = 0, models=None, tasks=None,
     kept unless ``overwrite``. Returns the number of clips transcribed.
     """
     from fdbja.asr import DEFAULT_BACKEND, load_asr
-    from fdbja.summary import write_asr_meta
+    from fdbja.summary import read_asr_meta, write_asr_meta
 
     asr_cfg = config.get("asr", default={}) or {}
     name = backend or asr_cfg.get("backend") or DEFAULT_BACKEND
@@ -415,8 +420,10 @@ def run_transcribe(config: Config, limit: int = 0, models=None, tasks=None,
     if device:
         options["device"] = device
     gate = dict(asr_cfg.get("silence_gate", {}) or {})
+    tail = asr_cfg.get("tail_silence_s")
     asr = load_asr(name, **options)
-    log(f"[asr] backend={name} options={options} silence_gate={gate or 'default'}")
+    log(f"[asr] backend={name} options={options} silence_gate={gate or 'default'}"
+        + ("" if tail is None else f" tail_silence_s={tail}"))
 
     eval_dir = config.eval_dir
     layout = config.layout()
@@ -428,6 +435,27 @@ def run_transcribe(config: Config, limit: int = 0, models=None, tasks=None,
             continue
         for task in (tasks or config.tasks):
             clip_ids = _clip_ids(eval_dir, task, layout)
+            # transcripts that this run leaves as they are must not differ in
+            # the tail silence from the ones it writes
+            paths = [[os.path.join(eval_dir, layout[k].format(task=task, clip=clip, model=mname))
+                      for k in ("model_wav", "model_asr")] for clip in clip_ids]
+            existing = [a for _, a in paths if os.path.exists(a)]
+            changed = False
+            if existing:
+                asr_dir = os.path.dirname(existing[0])
+                was = (read_asr_meta(asr_dir) or {}).get("tail_silence_s")
+                changed = was != (None if tail is None else float(tail))
+                replaced = {a for i, (w, a) in enumerate(paths)
+                            if overwrite and not (limit and i >= limit) and os.path.exists(w)}
+                if changed and not set(existing) <= replaced:
+                    raise ValueError(
+                        f"{task}/{mname}: existing transcripts were made with "
+                        f"asr.tail_silence_s={was}, the config has {tail}, and this run would "
+                        "keep some of them. Transcribe all of them again (--overwrite without "
+                        "--limit), or remove those that have no response audio.")
+                if changed:
+                    # until every old transcript is replaced
+                    write_asr_meta(asr_dir, name, options, gate, tail_silence_s="mixed")
             if limit:
                 clip_ids = clip_ids[:limit]
             done = skipped = 0
@@ -441,10 +469,14 @@ def run_transcribe(config: Config, limit: int = 0, models=None, tasks=None,
                 if os.path.exists(asr_json) and not overwrite:
                     skipped += 1
                     continue
-                transcribe_file(asr, model_wav, asr_json, gate=gate)
-                if done == 0:
-                    write_asr_meta(os.path.dirname(asr_json), name, options, gate)
+                transcribe_file(asr, model_wav, asr_json, gate=gate,
+                                tail_silence_s=tail)
+                if done == 0 and not changed:
+                    write_asr_meta(os.path.dirname(asr_json), name, options, gate,
+                                   tail_silence_s=tail)
                 done += 1
+            if changed:
+                write_asr_meta(asr_dir, name, options, gate, tail_silence_s=tail)
             log(f"[{task}/{mname}] transcribed {done} clips"
                 + (f" (kept {skipped} existing)" if skipped else ""))
             total += done
@@ -452,25 +484,29 @@ def run_transcribe(config: Config, limit: int = 0, models=None, tasks=None,
 
 
 def transcribe_file(asr, wav_path: str, out_json: str, channel: int = 1,
-                    speaker: str = "B", gate: Dict[str, Any] = None
-                    ) -> List[Dict[str, Any]]:
+                    speaker: str = "B", gate: Dict[str, Any] = None,
+                    tail_silence_s: float = None) -> List[Dict[str, Any]]:
     """Transcribe one response channel of ``wav_path`` and write jchat JSON.
 
     ``channel`` selects the response channel of a stereo file (ch1 = model
     response in ``combined.wav``); a mono file is used as is. ``gate``
     overrides keys of :data:`fdbja.asr.base.DEFAULT_GATE` (config
     ``asr.silence_gate``): a silent channel gets ``[]`` without calling the ASR.
+    ``tail_silence_s`` (config ``asr.tail_silence_s``) makes the channel end that
+    long after its last signal, see :func:`fdbja.asr.base.set_tail_silence`.
     """
     import soundfile as sf
 
     from fdbja.asr import validate_jchat
-    from fdbja.asr.base import DEFAULT_GATE, silence_gate
+    from fdbja.asr.base import DEFAULT_GATE, set_tail_silence, silence_gate
 
     data, sr = sf.read(wav_path, dtype="float32")
     if data.ndim == 2:
         data = data[:, min(channel, data.shape[1] - 1)]
     data = np.ascontiguousarray(data)
     opts = {**DEFAULT_GATE, **(gate or {})}
+    if tail_silence_s is not None:
+        data = set_tail_silence(data, sr, tail_silence_s, opts["min_rms"], opts["frame_s"])
     items = validate_jchat(silence_gate(
         data, sr, lambda: asr.transcribe(data, sr, speaker=speaker), **opts))
     os.makedirs(os.path.dirname(out_json) or ".", exist_ok=True)
@@ -480,7 +516,8 @@ def transcribe_file(asr, wav_path: str, out_json: str, channel: int = 1,
 
 
 def transcribe_channels(asr, wav_path: str, out_json: str, channels, speakers,
-                        gate: Dict[str, Any] = None) -> List[Dict[str, Any]]:
+                        gate: Dict[str, Any] = None,
+                        tail_silence_s: float = None) -> List[Dict[str, Any]]:
     """Transcribe several channels of ``wav_path`` into one jchat file.
 
     ``speakers[i]`` labels the characters of ``channels[i]``. With
@@ -495,12 +532,14 @@ def transcribe_channels(asr, wav_path: str, out_json: str, channels, speakers,
         raise ValueError("one speaker label per channel")
     if len(channels) == 1:
         return transcribe_file(asr, wav_path, out_json, channel=channels[0],
-                               speaker=speakers[0], gate=gate)
+                               speaker=speakers[0], gate=gate,
+                               tail_silence_s=tail_silence_s)
     items: List[Dict[str, Any]] = []
     with tempfile.TemporaryDirectory() as tmp:
         for ch, spk in zip(channels, speakers):
             items += transcribe_file(asr, wav_path, os.path.join(tmp, f"{ch}.json"),
-                                     channel=ch, speaker=spk, gate=gate)
+                                     channel=ch, speaker=spk, gate=gate,
+                                     tail_silence_s=tail_silence_s)
     items.sort(key=lambda c: (c["start"], c["speaker"]))
     os.makedirs(os.path.dirname(out_json) or ".", exist_ok=True)
     with open(out_json, "w", encoding="utf-8") as f:
@@ -656,7 +695,7 @@ def _build_vap_backend(config: Config):
 
 
 def _aggregate(rows, config: Config, models=None, asr_backends=None,
-               vap_path=None, timelines=None) -> Dict[str, Any]:
+               vap_path=None, timelines=None, clips_seen=None) -> Dict[str, Any]:
     from fdbja import summary as sm
 
     vap_cfg = config.get("metrics", "vap_distance", default={}) or {}
@@ -749,6 +788,7 @@ def _aggregate(rows, config: Config, models=None, asr_backends=None,
             prs = [r for r in sub if r.get("pause_response") is not None]
             if prs:
                 rec.update(sm.pause_response_stats(prs, boot["n"], seed + 3, unit=unit))
+                rec["pause_response_n"] = len(prs)    # can be below n: no output audio
             if task == "smooth_tt":
                 rec.update(sm.timing_stats(sub))
             else:
@@ -756,4 +796,14 @@ def _aggregate(rows, config: Config, models=None, asr_backends=None,
             summary.append(rec)
     conditions = sm.scoring_conditions(config, asr_backends or {}, vap_path,
                                        timelines=timelines)
+    coverage = {}
+    for key, (n_clips, n_scored) in (clips_seen or {}).items():
+        task, mname = key.split("/", 1)
+        sub = [r for r in rows if r["task"] == task and r["model"] == mname]
+        coverage[key] = {"clips": n_clips, "clips_scored": n_scored, "events": len(sub)}
+        if task == "pause" and "pause_response_settings" in conditions:
+            coverage[key]["events_with_pause_response"] = sum(
+                r.get("pause_response") is not None for r in sub)
+    if coverage:
+        conditions["coverage"] = coverage
     return {"summary": summary, **conditions, "events": rows}

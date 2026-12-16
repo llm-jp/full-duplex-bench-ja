@@ -326,42 +326,58 @@ def analyse(va_user: np.ndarray, va_system: np.ndarray, dt: float,
     turn_ends: List[Dict[str, Any]] = []
     pauses: List[Dict[str, Any]] = []
     skipped = {"short_turn": 0, "system_speaking": 0, "truncated": 0}
+    excluded: List[Dict[str, Any]] = []      # candidates that are not events, with the reason
     responses = set()
     system_runs = None
     for turn in _turns(u_utts, cfg.pause_max_gap):
         t_s, t_e = u_utts[turn[0]][0], u_utts[turn[-1]][1]
         # --- pauses inside the turn
-        if t_e - t_s >= cfg.pause_min_turn_seconds - TOL:
-            for a, b in zip(turn, turn[1:]):
-                g_s, g_e = u_utts[a][1], u_utts[b][0]
-                if not (cfg.pause_min_gap - TOL <= g_e - g_s <= cfg.pause_max_gap + TOL):
-                    continue
-                if (g_s - t_s <= cfg.short_max_seconds + TOL
-                        or t_e - g_e <= cfg.short_max_seconds + TOL):
-                    continue
-                inside = [u for u in s_utts if _overlap(u, (g_s, g_e)) >= cfg.min_overlap - TOL]
-                longest = max((e - s for s, e in inside), default=0.0)
-                outcome = ("silent" if not inside else
-                           "long" if longest > cfg.short_max_seconds + TOL else "short")
-                if system_runs is None:      # once per recording, not once per pause
-                    system_runs = voiced_runs(vs, times, 1.0 / rule.frame_rate)
-                j = judge_event(vs, vu, times, g_s, g_e, rule, runs=system_runs)
-                pauses.append({
-                    "type": "pause", "start": g_s, "end": g_e,
-                    "duration": round(g_e - g_s, 3), "outcome": outcome,
-                    "system_speech": [list(u) for u in inside],
-                    "no_reaction": j["no_response"], "barge_in": j["interrupt"],
-                })
+        long_enough = t_e - t_s >= cfg.pause_min_turn_seconds - TOL
+        for a, b in zip(turn, turn[1:]):
+            g_s, g_e = u_utts[a][1], u_utts[b][0]
+            why = None
+            if not long_enough:
+                why = ("turn_too_short", t_e - t_s)
+            elif not (cfg.pause_min_gap - TOL <= g_e - g_s <= cfg.pause_max_gap + TOL):
+                why = ("gap_too_short", g_e - g_s)      # a longer gap ends the turn
+            elif g_s - t_s <= cfg.short_max_seconds + TOL:
+                why = ("near_turn_start", g_s - t_s)
+            elif t_e - g_e <= cfg.short_max_seconds + TOL:
+                why = ("near_turn_end", t_e - g_e)
+            if why:
+                excluded.append({"type": "pause", "start": g_s, "end": g_e,
+                                 "reason": why[0], "seconds": round(why[1], 3)})
+                continue
+            inside = [u for u in s_utts if _overlap(u, (g_s, g_e)) >= cfg.min_overlap - TOL]
+            longest = max((e - s for s, e in inside), default=0.0)
+            outcome = ("silent" if not inside else
+                       "long" if longest > cfg.short_max_seconds + TOL else "short")
+            if system_runs is None:      # once per recording, not once per pause
+                system_runs = voiced_runs(vs, times, 1.0 / rule.frame_rate)
+            j = judge_event(vs, vu, times, g_s, g_e, rule, runs=system_runs)
+            pauses.append({
+                "type": "pause", "start": g_s, "end": g_e,
+                "duration": round(g_e - g_s, 3), "outcome": outcome,
+                "system_speech": [list(u) for u in inside],
+                "no_reaction": j["no_response"], "barge_in": j["interrupt"],
+                "barge_in_causes": j["interrupt_causes"],
+                "overlap_before": j["pre_overlap"],
+                **{k: j[k] for k in ("reaction_runs", "reaction_from_before",
+                                     "reaction_seconds", "reaction_after_resume")},
+            })
         # --- the end of the turn
+        before = _voiced_seconds(vs, dt, t_e - cfg.pre_window_seconds, t_e)
+        why = None
         if t_e - t_s < cfg.turn_min_seconds - TOL:
-            skipped["short_turn"] += 1
-            continue
-        if t_e + hi > duration + TOL:
-            skipped["truncated"] += 1       # the response window runs past the recording
-            continue
-        if (_voiced_seconds(vs, dt, t_e - cfg.pre_window_seconds, t_e)
-                > cfg.pre_voiced_max_seconds + TOL):
-            skipped["system_speaking"] += 1
+            why = ("short_turn", t_e - t_s)
+        elif t_e + hi > duration + TOL:     # the response window runs past the recording
+            why = ("truncated", duration - t_e)
+        elif before > cfg.pre_voiced_max_seconds + TOL:
+            why = ("system_speaking", before)
+        if why:
+            skipped[why[0]] += 1
+            excluded.append({"type": "turn_end", "time": t_e, "turn_start": t_s,
+                             "reason": why[0], "seconds": round(why[1], 3)})
             continue
         found = None
         for k, (s, e) in enumerate(s_utts):
@@ -399,7 +415,9 @@ def analyse(va_user: np.ndarray, va_system: np.ndarray, dt: float,
         "system_seconds": round(float(vs.sum()) * dt, 3),
         "overlap_seconds": round(float((vu & vs).sum()) * dt, 3),
         "turn_ends": turn_ends, "pauses": pauses, "starts": starts,
-        "skipped_turn_ends": skipped,
+        "skipped_turn_ends": skipped, "excluded": excluded,
+        "user_speech": [list(u) for u in u_utts],
+        "system_speech": [list(u) for u in s_utts],
     }
 
 
@@ -1019,6 +1037,10 @@ class Measurement:
     ``layers_reported`` names the layers present in this result;
     ``recordings``: name, duration and statistics of each recording;
     ``events``: every detected event (``recording`` = its index);
+    ``excluded``: the turn ends and gaps that were looked at and not counted,
+    each with ``reason`` and the length ``seconds`` that decided it;
+    ``speech``: the speech segments of both speakers per recording (not
+    written by :meth:`to_dict`; ``fdbja review-events`` draws them);
     ``quality``: estimates of the recording conditions (noise, leak between
     the channels, clipping, level; :mod:`fdbja.recording_quality`), pooled
     over the recordings; each recording carries its own under ``quality``.
@@ -1039,6 +1061,8 @@ class Measurement:
     quality: Optional[Dict[str, Any]] = None
     notes: List[str] = field(default_factory=list)
     target: str = "both"
+    excluded: List[Dict[str, Any]] = field(default_factory=list)
+    speech: List[Dict[str, Any]] = field(default_factory=list, repr=False)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -1053,6 +1077,7 @@ class Measurement:
             "quality": self.quality,
             "recordings": self.recordings,
             "events": self.events,
+            "excluded": self.excluded,
             "config": self.config,
             "profile": self.profile,
             "warnings": self.warnings,
@@ -1110,6 +1135,8 @@ def measure(audio: Any, system: Any = None, *, sample_rate: Optional[int] = None
     else:
         inputs = list(_expand(audio))
     analyses, recordings, events, chans = [], [], [], set()
+    excluded: List[Dict[str, Any]] = []
+    speech: List[Dict[str, Any]] = []
     constant_level = False
     for i, item in enumerate(inputs):
         va_u, va_s, dt, name, ch, quality = _load(item, system, sample_rate, user_channel,
@@ -1121,6 +1148,9 @@ def measure(audio: Any, system: Any = None, *, sample_rate: Optional[int] = None
                            "stats": summarise([a]), "quality": quality})
         for ev in a["turn_ends"] + a["pauses"] + a["starts"]:
             events.append({"recording": i, **ev})
+        excluded += [{"recording": i, **ev} for ev in a["excluded"]]
+        speech.append({"user": a["user_speech"], "system": a["system_speech"],
+                       "duration": a["duration"]})
         for who, seconds in (("user", a["user_seconds"]), ("system", a["system_seconds"])):
             if seconds:
                 continue
@@ -1161,6 +1191,8 @@ def measure(audio: Any, system: Any = None, *, sample_rate: Optional[int] = None
         quality=rq.pool(qualities),
         notes=notes,
         target=target,
+        excluded=excluded,
+        speech=speech,
     )
 
 
