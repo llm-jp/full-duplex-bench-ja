@@ -297,8 +297,9 @@ that a changed detector setting still finds the events.
 
 On 58 dialogues of the Corpus of Spontaneous Japanese (CSJ; two channels, one speaker each), what `measure` detects with
 the default settings was compared with the times of the hand-made transcription. Silences of at most 0.3 s were bridged in
-the human times too, and turn ends and latencies were derived from them with the same definitions. The difference is
-`measure` minus human.
+the human times too, and turn ends and latencies were derived from them with the same definitions. The human times include
+units that hold only laughter or breath (6 % of the units), because `measure` detects these as voice as well. The difference
+is `measure` minus human.
 
 | Compared | Number | Median difference | 5th to 95th percentile | Within 0.2 s |
 |---|---|---|---|---|
@@ -311,6 +312,9 @@ the human times too, and turn ends and latencies were derived from them with the
 - `measure` found 1.39 times as many turn ends. Of the turn ends from the human times, 77 % had a detected one within
   0.5 s, and 82 % of those had the same outcome (response, early onset, no response). The latency row covers only the
   pairs in which both have a response latency.
+- Without the units of laughter and breath, the median difference of the latency is still +0.12 s (1,640 pairs), the turn
+  ends are 1.24 times as many, 71 % of them have a detected one within 0.5 s, and the medians per speaker correlate at 0.66
+  (93 cases).
 - The median latency per speaker (89 cases with at least 10 latencies) correlated at 0.70 with the human one. The difference
   varies between speakers, so it cannot be corrected by subtracting a constant.
 - No recording-quality warning was raised for any of the 58. **The absence of a warning does not mean the absence of this
