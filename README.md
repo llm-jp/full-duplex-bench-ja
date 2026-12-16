@@ -1,14 +1,13 @@
 # Full-Duplex-Bench-JA
 
-**日本語フルデュプレックス音声対話モデル**のターンテイキング評価ツールキット。
+**日本語フルデュプレックス音声対話モデル**の発話タイミング(ターンテイキング)を評価するツールキット。
 [Full-Duplex-Bench](https://github.com/DanielLin94144/Full-Duplex-Bench)(Lin et al., 2025、[arXiv:2503.04721](https://arxiv.org/abs/2503.04721))の
-評価設計を日本語に持ち込み、**採点の指標を人の判断で見直して作りました(human in the loop)**。
-最初の指標を聴取実験で確かめたところ、Pause では人の判断と逆を向いたため、指標を作り直し、2 回目の聴取実験で人の判断と合うことを確かめています。
-評価クリップの作成と採点は自動で、使うときに人手の注釈は要りません。
+評価設計を、日本語の実対話に持ち込んだものです。評価クリップの作成と採点は自動で、使うときに人手の注釈は要りません。
+Pause Handling の指標は、聴取実験の結果を受けて見直し、別の聴取実験で再検証しました。
 
-![構築の流れ: 人どうしの対話から場面を自動で取り出し、モデルの応答を自動で採点する。Pause の指標は、聴取実験 1 回目の結果で作り直し、2 回目で確かめた](https://raw.githubusercontent.com/llm-jp/full-duplex-bench-ja/main/docs/assets/pipeline.ja.svg)
+![構築の流れ: 人どうしの対話から場面を自動で取り出し、モデルの応答を自動で採点する。Pause の指標は、聴取実験 1 回目の結果で作り直し、2 回目で確かめた](docs/assets/pipeline.ja.svg)
 
-聴取実験で確かめて採用したのは Pause の指標です。Smooth Turn-Taking は Full-Duplex-Bench と同じ考え方の TOR を使っています。
+聴取実験で再検証したのは Pause Handling の指標だけです。Smooth Turn-Taking は Full-Duplex-Bench と同じ考え方の TOR を使っています。
 クリップを 1 本ずつ人が確認したものではありません。実験の設計と限界は「[Pause の順位に使う指標と提案指標](#pause-の順位に使う指標と提案指標)」にあります。
 
 実対話コーパス(LLM-jp-Zoom1)の一方の話者(A)の音声をモデルに聞かせ、応答のタイミングを採点します。

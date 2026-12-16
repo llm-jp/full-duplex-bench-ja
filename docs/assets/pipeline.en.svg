@@ -161,7 +161,7 @@
 <circle cx="1174" cy="316.0" r="5.5" fill="#c8590b"/><path d="M1164.0 334.0 a10.0 11.0 0 0 1 20.0 0 z" fill="#c8590b"/>
 <circle cx="1152" cy="319.4" r="4.4" fill="#c8590b"/><path d="M1144.0 333.8 a8.0 8.8 0 0 1 16.0 0 z" fill="#c8590b"/>
 <text x="941" y="331" font-size="16.5" fill="#c8590b" font-weight="700" text-anchor="start">Listening test 2</text>
-<text x="1048.0" y="366" font-size="14" fill="#4a5568" font-weight="400" text-anchor="middle">new system pairs, 42 listeners</text>
+<text x="1048.0" y="366" font-size="14" fill="#4a5568" font-weight="400" text-anchor="middle">84 new response pairs, 42 listeners</text>
 <text x="1048.0" y="392" font-size="14" fill="#4a5568" font-weight="400" text-anchor="middle">criteria fixed in advance</text>
 <text x="1048.0" y="418" font-size="14" fill="#1a202c" font-weight="700" text-anchor="middle">rank correlation ρ = 0.857</text>
 <path d="M364 372.0 H467" fill="none" stroke="#c8590b" stroke-width="2.8" stroke-linejoin="round" marker-end="url(#o)"/>
