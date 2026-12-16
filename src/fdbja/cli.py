@@ -290,6 +290,20 @@ def main(argv=None) -> int:
                         "the report (default: en)")
 
     p = sub.add_parser(
+        "self-check",
+        help="check `measure` on synthesised recordings whose timing is known: missed and "
+             "extra events, and the error of the response latency; exit status 1 when a "
+             "limit is exceeded")
+    p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                   help="detector setting to check, vad.* or min_level_db (repeatable)")
+    p.add_argument("--recordings", type=int, default=4,
+                   help="recordings per condition (default 4)")
+    p.add_argument("--turns", type=int, default=40,
+                   help="user turns per recording (default 40)")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--json", default=None, help="also write the result")
+
+    p = sub.add_parser(
         "make-profile",
         help="build a reference profile for `measure --profile` from two-channel "
              "human-human recordings (with the scores of those recordings under "
@@ -338,6 +352,9 @@ def main(argv=None) -> int:
     p.add_argument("--json", default=None, help="also write the full result")
 
     args = parser.parse_args(argv)
+
+    if args.command == "self-check":
+        return _cmd_self_check(args)
 
     if args.command == "measure":
         return _cmd_measure(args)
@@ -520,6 +537,28 @@ def _cmd_measure(args) -> int:
             f.write("\n")
         print(f"[fdbja] wrote {args.json}", file=sys.stderr)
     return 0
+
+
+def _cmd_self_check(args) -> int:
+    import json
+
+    from fdbja import selfcheck
+    from fdbja.measurement import parse_settings
+
+    try:
+        result = selfcheck.self_check(parse_settings(args.set) if args.set else None,
+                                      recordings=args.recordings, turns=args.turns,
+                                      seed=args.seed)
+    except ValueError as e:
+        print(f"fdbja self-check: {e}", file=sys.stderr)
+        return 2
+    print(selfcheck.format_report(result))
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=1)
+            f.write("\n")
+        print(f"[fdbja] wrote {args.json}", file=sys.stderr)
+    return 0 if result["passed"] else 1
 
 
 def _cmd_measure_contexts(args) -> int:
