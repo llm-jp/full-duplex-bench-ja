@@ -120,6 +120,10 @@ def main(argv=None) -> int:
                    help="score only the first N clips per task (debug)")
     p.add_argument("--model", nargs="+", default=None,
                    help="only these model names from the config")
+    p.add_argument("--require-complete", action="store_true",
+                   help="exit with status 1 when a clip of the evaluation set was not scored "
+                        "or a Pause event has no value of the ranking metric (the results "
+                        "are written all the same)")
 
     p = sub.add_parser("leaderboard",
                        help="rank the systems of a summary.json like the leaderboard page")
@@ -245,8 +249,8 @@ def main(argv=None) -> int:
     p.add_argument("--no-correction", action="store_true",
                    help="do not widen the pair intervals for the number of pairs")
     p.add_argument("--common-clips", action="store_true",
-                   help="use only the clips for which every system has the same number "
-                        "of events in every acquisition")
+                   help="use only the clips for which every system has the same events "
+                        "(number and times) in every acquisition")
     p.add_argument("--project", type=int, nargs="*", default=None, metavar="K",
                    help="numbers of acquisitions for which the half-width of each "
                         "difference is projected (default: 3 5 8 12 20; none to skip)")
@@ -419,7 +423,10 @@ def main(argv=None) -> int:
         extra = write_summary(results, config.output_dir)
         print(report.format_table(results))
         print(f"\n[fdbja] wrote {path}, " + ", ".join(extra), file=sys.stderr)
-        return 0
+        gaps = report.incomplete(results)
+        for g in gaps:
+            print(f"[fdbja] incomplete: {g}", file=sys.stderr)
+        return 1 if gaps and args.require_complete else 0
 
     if args.command == "leaderboard":
         import json

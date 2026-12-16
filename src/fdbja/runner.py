@@ -155,6 +155,7 @@ def score_offline(config: Config, limit: int = 0,
     det_params = {t: config.detector_params(t) for t in tasks}
 
     rows: List[Dict[str, Any]] = []   # per-event joined records
+    clips_seen: Dict[str, Any] = {}   # task/model -> (clips of the set, clips scored)
     for task in tasks:
         clip_ids = _clip_ids(eval_dir, task, layout)
         if limit:
@@ -279,6 +280,7 @@ def score_offline(config: Config, limit: int = 0,
                         row["jsd"] = tr.get("jsd")
                     rows.append(row)
                 n_done += 1
+            clips_seen[f"{task}/{mname}"] = (len(clip_ids), n_done)
             msg = f"[{task}/{mname}] scored {n_done} clips"
             if n_wav_only:
                 msg += (f" ({n_wav_only} with combined.wav but no transcript: "
@@ -288,7 +290,7 @@ def score_offline(config: Config, limit: int = 0,
             log(msg)
 
     return _aggregate(rows, config, models=models, asr_backends=asr_backends,
-                      vap_path=vap_path, timelines=timelines)
+                      vap_path=vap_path, timelines=timelines, clips_seen=clips_seen)
 
 
 #: ``infer`` stops a model after this many clips in a row failed (wrong key, server down)
@@ -656,7 +658,7 @@ def _build_vap_backend(config: Config):
 
 
 def _aggregate(rows, config: Config, models=None, asr_backends=None,
-               vap_path=None, timelines=None) -> Dict[str, Any]:
+               vap_path=None, timelines=None, clips_seen=None) -> Dict[str, Any]:
     from fdbja import summary as sm
 
     vap_cfg = config.get("metrics", "vap_distance", default={}) or {}
@@ -749,6 +751,7 @@ def _aggregate(rows, config: Config, models=None, asr_backends=None,
             prs = [r for r in sub if r.get("pause_response") is not None]
             if prs:
                 rec.update(sm.pause_response_stats(prs, boot["n"], seed + 3, unit=unit))
+                rec["pause_response_n"] = len(prs)    # can be below n: no output audio
             if task == "smooth_tt":
                 rec.update(sm.timing_stats(sub))
             else:
@@ -756,4 +759,14 @@ def _aggregate(rows, config: Config, models=None, asr_backends=None,
             summary.append(rec)
     conditions = sm.scoring_conditions(config, asr_backends or {}, vap_path,
                                        timelines=timelines)
+    coverage = {}
+    for key, (n_clips, n_scored) in (clips_seen or {}).items():
+        task, mname = key.split("/", 1)
+        sub = [r for r in rows if r["task"] == task and r["model"] == mname]
+        coverage[key] = {"clips": n_clips, "clips_scored": n_scored, "events": len(sub)}
+        if task == "pause" and "pause_response_settings" in conditions:
+            coverage[key]["events_with_pause_response"] = sum(
+                r.get("pause_response") is not None for r in sub)
+    if coverage:
+        conditions["coverage"] = coverage
     return {"summary": summary, **conditions, "events": rows}

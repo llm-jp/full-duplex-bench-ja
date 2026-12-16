@@ -74,10 +74,12 @@ def test_reference_rows_and_condition_warning():
     ref = _res([("pause", "c", 0.1, "out", 0.1, 0.0), ("smooth_tt", "c", 0.95, "out")],
                boundaries="audio", asr="x")
     text = report.format_leaderboard(_res(ROWS, boundaries="transcript", asr="x"), ref)
-    assert _ranked(text)[0] == ("1", "c", "1") and "c [ref]" in text
+    # shown, but not ranked among values made under other conditions
+    assert [(p, s) for p, _, s in _ranked(text)][:3] == [("-", "-"), ("1", "2"), ("2", "1")]
+    assert "c [ref]" in text
     assert "boundaries: 'transcript' vs 'audio'" in text and "asr:" not in text
     same = report.format_leaderboard(_res(ROWS, boundaries="audio"), ref)
-    assert "WARNING" not in same
+    assert "WARNING" not in same and _ranked(same)[0] == ("1", "c", "1")
 
 
 def test_condition_with_description():

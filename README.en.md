@@ -604,7 +604,9 @@ Notes:
 - Every acquisition must contain all compared systems, on the same clips.
 - **The systems need events on the same clips as well.** If one system has no event on a clip, the values and
   the differences are not on the same set of clips (a warning says so). `--common-clips` keeps only the clips
-  on which every system has the same number of events in every acquisition and reports how many were left out.
+  on which every system has the same events (number and times) in every acquisition and reports how many were
+  left out. **No statement is made** for a pair whose scored events differ in number or time on a clip that both
+  have. Events without the value (a missing output, for example) are counted in `n_events_without_value`.
 - The pair intervals use narrower tails the more pairs there are, so too few bootstrap replicates make their
   limits unstable. When fewer than 10 replicates fall beyond a limit, a warning gives the `--bootstrap` to use.
 - Input checks: the same file given twice, a system named twice, a file that is not a `results.json` of
@@ -788,6 +790,12 @@ turn detection (the Gemini Live outputs come from the script the `gemini_live` a
 settings). `gpt-realtime` and `grok-voice-latest` are aliases whose target changes with provider updates
 (newer Grok Voice generations were released after our access), so the same IDs may no longer give the same models;
 we do not guarantee to track API changes.
+
+**Checks before values are compared.** `score-offline` records in `coverage` of `results.json` how many clips of the evaluation
+set were scored and how many Pause events have the ranking metric, and prints what is missing; with `--require-complete` it
+then exits with status 1 (the results are written). `leaderboard` ranks only values that can be compared: per task, published rows
+get no rank when the event boundaries, the timeline rule, the settings of the pause rule or the ASR differ, and neither does a
+system that was scored in part. A condition that only one side records is named.
 
 **Silence sent after the input.** The streaming adapters keep sending silence after the input audio has been
 sent, and wait for the response. The length is set per model entry in the config: `trailing_silence_s` for

@@ -228,7 +228,8 @@ def _proposed_conditions(config) -> Dict[str, Any]:
         c = PauseResponseConfig.from_config(pr)
         out["pause_response_settings"] = {k: getattr(c, k) for k in (
             "min_response_seconds", "persist_after_resume_seconds",
-            "pre_window_seconds", "pre_overlap_max_seconds")}
+            "pre_window_seconds", "pre_overlap_max_seconds",
+            "frame_rate", "rel_threshold")}
     return out
 
 

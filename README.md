@@ -448,7 +448,7 @@ uv run fdbja check-responses --config configs/default.yaml --out results/respons
 uv run fdbja rebuild-timeline --config configs/default.yaml --timeline legacy [--model NAME] [--task T] [--suffix S]   # 受信の記録から、応答を取り直さずに別の時間軸で配置し直し、別のシステムとして書く
 uv run fdbja transcribe --config configs/default.yaml [--model NAME] [--task T] [--backend B]   # 応答を ASR して jchat を書く
 uv run fdbja score-offline --config configs/default.yaml [--limit N] [--model NAME]   # TOR と Pause の無反応 + 割り込み(有効にした場合は VAP-distance も)を採点し results.json / summary.json / summary.csv を出力
-uv run fdbja leaderboard --results results/summary.json [--reference docs/results.json]   # リーダーボードと同じ課題ごとの順位(Pause は無反応 + 割り込み、Smooth TT は TOR)で表示。採点条件が違えば警告
+uv run fdbja leaderboard --results results/summary.json [--reference docs/results.json]   # リーダーボードと同じ課題ごとの順位(Pause は無反応 + 割り込み、Smooth TT は TOR)で表示。採点条件が違う掲載値には順位を付けない
 uv run fdbja analyze-profile --results results/results.json --out results/profile   # システムごとの傾向(黙る / 被せる / 遅い)と事象単位のレポート
 uv run fdbja compare-runs run1/results.json run2/results.json run3/results.json --margin 0.1 --out results/compare   # 同じクリップで応答の取得を繰り返した結果から、システムの差を区間つきで判定(差あり / 同等 / 判定できない)
 uv run fdbja analyze-pause --eval-dir data/eval --out results/pause_gap   # Pause をギャップ長別に再集計(bootstrap CI 付き)
@@ -458,6 +458,11 @@ uv run fdbja measure rec.wav [--target listener-judgement|human-likeness|both] [
 uv run fdbja make-profile <dir> --language ja --relationship R --situation S --medium M -o profile.json   # 人どうしの録音から measure 用の基準プロファイル
 uv run fdbja measure-contexts chat=<dir> task=<dir> --profile chat=chat.json --profile task=task.json   # 1 つのシステムを複数の対話の条件で測り、条件の間の変化を人どうしの録音と比べる(聴取者の判断とは未照合)
 ```
+
+**比べる前の点検**: `score-offline` は、評価セットのクリップのうち採点した数と、Pause の主指標を計算できた事象の数を `results.json` の `coverage` に残し、
+欠けがあれば表示します。`--require-complete` を付けると、欠けがあるとき終了コード 1 を返します(結果は書き出します)。
+`leaderboard` は、比べられる値の間でだけ順位を付けます。課題ごとに、事象の境界、応答の時間軸のルール、Pause の判定の設定、ASR などが掲載値と違えば掲載値の行を順位から外し、
+一部だけ採点したシステムにも順位を付けません。片方にしか記録の無い条件は、その名前を表示します。
 
 各コマンドの引数は `uv run fdbja <command> --help` を参照。人手評価の設計と手順は
 [docs/human_eval.md](https://github.com/llm-jp/full-duplex-bench-ja/blob/main/docs/human_eval.md)、Pause の層別分析は
@@ -603,7 +608,8 @@ uv run fdbja compare-runs data/compare_example/run*/results.json --margin 0.1
   先に `check-responses` で取得を点検し、取り直すか、`--common-clips` でそろっているクリップだけにしてください。
 - どの取得にも、比べるシステムが全部入っている必要があります。クリップは取得の間で同じものを使います。
 - **システムの間でも、事象のあるクリップをそろえます。** あるシステムにだけ事象の無いクリップがあると、値と差が同じクリップの集合の上のものになりません(注意を表示)。
-  `--common-clips` を付けると、どのシステムについても、すべての取得で事象の数が同じクリップだけを使います(除いた数を表示)。
+  `--common-clips` を付けると、どのシステムについても、すべての取得で事象(番号と時刻)が同じクリップだけを使います(除いた数を表示)。
+  同じクリップでも、採点した事象の番号か時刻がシステムの間で違う組には、**判定を出しません**(`-`。注意を表示)。値の無い事象(出力が欠けているなど)は、その数を `n_events_without_value` と注意に出します。
 - 差の区間は組の数だけ裾を狭く取るので、bootstrap の回数が足りないと区間の端が不安定になります。裾に入る回数が 10 を下回るときは、必要な `--bootstrap` の値を注意として表示します。
 - 入力の点検: 同じファイルを 2 度渡したとき、同じシステムを 2 度指定したとき、`score-offline` の `results.json` でないとき、事象のあるクリップが 1 つだけのときは、エラーで止まります。
   `--margin` が正の有限の数でないとき、事象の値が数でないとき(文字列や真偽値)も、エラーで止まります。
