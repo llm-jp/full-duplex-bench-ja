@@ -401,3 +401,23 @@ def test_command_line(tmp_path, capsys):
     html = (page / "index.html").read_text(encoding="utf-8")
     assert "s0 / backchannel" in html and html.count("<article") == 9
     assert main(["contrast", str(tmp_path / "plan.csv")]) == 2
+
+
+def test_a_loud_sound_does_not_make_the_prefix_look_different(tmp_path):
+    rng = np.random.default_rng(0)
+    sf.write(tmp_path / "p.wav", 0.01 * _voice([(0.3, 3.0)], AT, SR, rng), SR)
+    sf.write(tmp_path / "q.wav", 0.01 * _voice([(1.0, 5.0)], AT, SR, rng), SR)
+    sf.write(tmp_path / "loud.wav", 0.2 * _voice([(0, 1.5)], 1.5, SR, rng), SR)
+    (tmp_path / "plan.csv").write_text(
+        "scene,condition,prefix,at,sound\ns,none,p.wav,6,\ns,interruption,p.wav,6,loud.wav\n",
+        encoding="utf-8")
+    trials = ct.read_trials(ct.make_stimuli(str(tmp_path / "plan.csv"), str(tmp_path / "st")))
+    _record(tmp_path / "st", SYSTEMS["never_stop"], tmp_path / "sys")
+    assert ct.score_trials(trials, recordings=str(tmp_path / "sys"))[1] == []
+    # a prefix that does differ is reported
+    path = tmp_path / "sys" / trials[1]["clip"] / "combined.wav"
+    x, sr = sf.read(path)
+    x[:int(AT * sr), 0] = sf.read(tmp_path / "q.wav")[0]
+    sf.write(path, x, sr)
+    notes = ct.score_trials(trials, recordings=str(tmp_path / "sys"))[1]
+    assert any("not the same" in n for n in notes)

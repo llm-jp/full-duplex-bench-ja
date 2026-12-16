@@ -295,6 +295,7 @@ def score_trials(trials: Sequence[Dict[str, Any]], table_dir: str = ".",
     """``(rows, warnings)``: every trial with the speech segments found in its
     recording and its outcome (``state`` is ``missing`` without a recording)."""
     from fdbja import measurement as ms
+    from fdbja.data.event_boundaries import voice_activity_levels
     from fdbja.data.system_activity import speech_segments
 
     mc = ms.as_config(measure_config)
@@ -320,7 +321,9 @@ def score_trials(trials: Sequence[Dict[str, Any]], table_dir: str = ".",
                      "system_speech": [list(x) for x in system], "quality": quality})
         # the user's side must be what the table says
         k = int(round(tr["onset"] / dt))
-        before = va_u[:max(0, k - int(0.1 / dt))]
+        # (the threshold of the detector must not depend on the added sound)
+        before = voice_activity_levels(x[:int(round(tr["onset"] * sr)), user_channel], sr,
+                                       mc.vad, mc.min_level_db)[0][:max(0, k - int(0.1 / dt))]
         first = prefix.setdefault(tr["scene"], before)
         n = min(len(first), len(before))
         if n and float(np.mean(first[:n] != before[:n])) > 0.05:
