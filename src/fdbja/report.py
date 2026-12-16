@@ -130,6 +130,12 @@ def _conditions(r: Dict[str, Any], keys, tasks) -> Dict[str, Any]:
             rules = timeline_rules(r, tasks)
             if rules:
                 out[k] = rules[0] if len(rules) == 1 else " and ".join(rules)
+        elif k == "asr" and any((r.get("asr_by_model") or {}).values()):
+            # the backends of the systems of these tasks; ``asr`` covers all tasks
+            used = sorted({str(v) for key, v in r["asr_by_model"].items()
+                           if v and str(key).split("/", 1)[0] in tasks})
+            if used:
+                out[k] = " and ".join(used)
         elif k == "pause_response_settings":
             out.update({f"pause_response.{n}": v for n, v in (r.get(k) or {}).items()})
         elif k in r:

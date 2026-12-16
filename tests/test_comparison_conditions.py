@@ -69,6 +69,10 @@ def test_events_without_a_value_are_counted():
     assert r["systems"]["b"]["n_events_without_value"] == [2, 0, 0]
     assert "n_events_without_value" not in r["systems"]["a"]
     assert any("b: 2 of 120" in w for w in r["warnings"])
+    # the clips without the value are not among the common clips
+    r = rp.compare_runs(res, common_clips=True, **KW)
+    assert r["n_clips"] == 38 and "n_events_without_value" not in r["systems"]["b"]
+    assert not any("without 'pause_response'" in w for w in r["warnings"])
 
 
 # --- leaderboard -------------------------------------------------------------
@@ -207,3 +211,13 @@ def test_incomplete_reference_is_not_ranked():
     text = report.format_leaderboard(_summary("a"), ref)
     assert _ranks(text)["b [ref]"] == ("-", "1") and _ranks(text)["a"] == ("1", "1")
     assert "pause/b: 1 of 200 clips scored [ref]" in text
+
+
+def test_backend_of_another_task_does_not_matter():
+    a = _summary("a", asr="x", asr_by_model={"pause/a": "x", "smooth_tt/a": "x"})
+    b = _summary("b", asr="mixed", asr_by_model={"pause/b": "y", "smooth_tt/b": "x"})
+    text = report.format_leaderboard(a, b)
+    assert _ranks(text)["b [ref]"] == ("1", "1") and "WARNING" not in text
+    b["asr_by_model"]["smooth_tt/b"] = "y"
+    text = report.format_leaderboard(a, b)
+    assert _ranks(text)["b [ref]"] == ("1", "-") and "asr: 'x' vs 'y'" in text

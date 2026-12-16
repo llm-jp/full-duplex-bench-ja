@@ -236,7 +236,7 @@ def _event_tables(results: Sequence[Dict[str, Any]], task: str, value: str,
     # which events each clip has, per acquisition and system: with a value, and all
     valued: List[Dict[Tuple[str, str], set]] = []
     scored: List[Dict[Tuple[str, str], set]] = []
-    without_value: Dict[str, List[int]] = {}
+    without_value: List[Tuple[int, str, str]] = []      # acquisition, system, clip
     not_finite = repeated = 0
     for k, res in enumerate(results):
         events = res.get("events") if isinstance(res, dict) else None
@@ -254,7 +254,7 @@ def _event_tables(results: Sequence[Dict[str, Any]], task: str, value: str,
             if which is not None:
                 scored[k].setdefault(where, set()).add(which)
             if e.get(value) is None:
-                without_value.setdefault(where[0], [0] * len(results))[k] += 1
+                without_value.append((k, *where))
                 continue
             if e.get("model") is None or e.get("clip") is None:
                 raise ValueError(f"acquisition {k + 1}: an event of {task!r} has no model "
@@ -298,6 +298,10 @@ def _event_tables(results: Sequence[Dict[str, Any]], task: str, value: str,
             raise ValueError("no clip has the same events for every system in every "
                              "acquisition")
     index = {c: i for i, c in enumerate(clips)}
+    no_value: Dict[str, List[int]] = {}
+    for k, m, c in without_value:
+        if not common_clips or c in index:      # of the clips the values are from
+            no_value.setdefault(m, [0] * len(results))[k] += 1
     # clips that both systems of a pair have, with other events in one of them
     other_events = {}
     for a, b in itertools.combinations(names, 2):
@@ -316,7 +320,7 @@ def _event_tables(results: Sequence[Dict[str, Any]], task: str, value: str,
         tables[m] = (s, n)
     return names, clips, tables, {"not_finite": not_finite, "clips_dropped": dropped,
                                   "repeated": repeated, "other_events": other_events,
-                                  "without_value": without_value}
+                                  "without_value": no_value}
 
 
 def event_tables(results: Sequence[Dict[str, Any]], task: str = DEFAULT_TASK,
