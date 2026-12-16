@@ -172,23 +172,19 @@ def discarding_interruptions(record: dict) -> list[float]:
     if record.get("rule") != "playout":
         return []
     queue = _Queue(record["sample_rate"], flush=True)
-    last, times = None, []
+    ended_by: dict = {}             # item -> the notice that ended its response
+    times: set = set()
     for e in record["events"]:
         if e["type"] == "interruption":
-            last = float(e["t"])
-            if any(n > 0 for n in _lost(queue, last)):
-                times.append(last)
-            queue.interrupt(last)
+            t = float(e["t"])
+            if queue.interrupt(t):
+                times.add(t)
+            for item in queue.dead:
+                ended_by.setdefault(item, t)
         elif e["type"] == "audio":
-            if not queue.audio(e["t"], e["n"], 0, e.get("item")) and last not in times:
-                times.append(last)
-    return times
-
-
-def _lost(queue: _Queue, t: float) -> list[int]:
-    """Samples of every queued span that lie after ``t``."""
-    ts = int(t * queue.sample_rate)
-    return [start + n - max(start, ts) for start, n, _, _ in queue.spans if start + n > ts]
+            if not queue.audio(e["t"], e["n"], 0, e.get("item")) and e["n"]:
+                times.add(ended_by[e["item"]])
+    return sorted(times)
 
 
 class ResponseTimeline:
