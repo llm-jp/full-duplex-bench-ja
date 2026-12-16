@@ -25,6 +25,10 @@ Outside the benchmark (no config, no transcript, numpy + soundfile only):
     measure      : timing statistics of any two-channel recording (user on
                    one channel, system on the other); with --profile, scores
                    against a reference profile
+    review-events: a local page with the audio, both speakers' speech segments,
+                   the judgement and its reason for each event, and the
+                   candidates that were not counted (recordings, or the
+                   results of score-offline)
     make-profile : build a reference profile from two-channel human-human
                    recordings (language / relationship / situation / medium)
     measure-contexts: one system in several dialogue contexts (task, scene,
@@ -324,6 +328,32 @@ def main(argv=None) -> int:
     p.add_argument("-o", "--out", required=True, help="output profile JSON")
 
     p = sub.add_parser(
+        "review-events",
+        help="write a local page to listen to the events and see why each was judged as it was",
+        description="Give recordings (the events of fdbja measure) or --results with --config "
+                    "(the events of score-offline). Writes index.html, events.json and "
+                    "audio/ to a new folder. Nothing is uploaded; the folder contains audio "
+                    "of the recordings.")
+    p.add_argument("audio", nargs="*",
+                   help="two-channel recording(s) or directories, as for fdbja measure")
+    p.add_argument("--system", default=None,
+                   help="the system's mono recording (with one mono recording of the user)")
+    p.add_argument("--user-channel", type=int, default=0)
+    p.add_argument("--system-channel", type=int, default=None)
+    p.add_argument("--profile", default=None, help="as for fdbja measure")
+    p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                   help="detection setting, as for fdbja measure (repeatable)")
+    p.add_argument("--results", default=None, help="results.json of score-offline")
+    p.add_argument("--config", default=None, help="the config it was scored with")
+    p.add_argument("--model", nargs="+", default=None, help="only these systems (--results)")
+    p.add_argument("--limit", type=int, default=20, metavar="N",
+                   help="events shown per kind and judgement, drawn at random (default 20; "
+                        "0 = all)")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--lang", choices=["en", "ja"], default="en")
+    p.add_argument("-o", "--out", required=True, help="new folder to write")
+
+    p = sub.add_parser(
         "measure-contexts",
         help="one system in several dialogue contexts (task, scene, persona, "
              "relationship): its timing next to the human recordings of each context, "
@@ -358,6 +388,9 @@ def main(argv=None) -> int:
 
     if args.command == "measure":
         return _cmd_measure(args)
+
+    if args.command == "review-events":
+        return _cmd_review_events(args)
 
     if args.command == "measure-contexts":
         return _cmd_measure_contexts(args)
@@ -536,6 +569,41 @@ def _cmd_measure(args) -> int:
             json.dump(result.to_dict(), f, ensure_ascii=False, indent=1)
             f.write("\n")
         print(f"[fdbja] wrote {args.json}", file=sys.stderr)
+    return 0
+
+
+def _cmd_review_events(args) -> int:
+    import json
+
+    from fdbja import event_review as er
+
+    if bool(args.audio) == bool(args.results) or bool(args.results) != bool(args.config):
+        print("fdbja review-events: give recordings, or --results together with --config",
+              file=sys.stderr)
+        return 2
+    if args.system and len(args.audio) != 1:
+        print("fdbja review-events: --system goes with one recording of the user",
+              file=sys.stderr)
+        return 2
+    try:
+        if args.results:
+            with open(args.results, encoding="utf-8") as f:
+                results = json.load(f)
+            items, info = er.from_results(results, Config.load(args.config), args.lang,
+                                          args.model)
+        else:
+            from fdbja.measurement import parse_settings
+            items, info = er.from_recordings(
+                args.audio[0] if args.system else args.audio, args.system, args.lang,
+                user_channel=args.user_channel, system_channel=args.system_channel,
+                profile=args.profile,
+                config=parse_settings(args.set) if args.set else None)
+        path = er.write_page(items, info, args.out, args.lang, args.limit, args.seed)
+    except (ValueError, FileNotFoundError) as e:
+        print(f"fdbja review-events: {e}", file=sys.stderr)
+        return 2
+    print(f"[fdbja] wrote {path} ({len(items)} events and candidates); it contains audio of "
+          "the recordings", file=sys.stderr)
     return 0
 
 

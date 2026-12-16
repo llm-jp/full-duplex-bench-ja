@@ -120,7 +120,7 @@ def test_profile_follows_the_reaction_rule(tmp_path):
     write_markdown(str(md), rows, {"takeover_hi": 0.5, "no_response_hi": 0.5, "slow_onset": 1.0,
                                    "barge_in_hi": 0.5, "no_reaction_hi": 0.5})
     text = md.read_text(encoding="utf-8")
-    assert "Pause reaction (audio-based rule" in text and "| brief | 0% | 0% | 100% (10) | 60% |" in text
+    assert "Pause reaction (audio-based rule" in text and "| brief | 0% | 0% | 100% (10) | - | - | 60% |" in text
 
 
 def test_profile_without_the_reaction_rule_keeps_the_transcript_tag():
@@ -156,13 +156,13 @@ def test_describe_says_the_row_in_words(tmp_path):
 
     en = describe(rows["m"])
     assert "no reaction to 30% of the 10 pauses" in en
-    assert "reacted briefly to 60% and barged in on 10%" in en
-    assert "Of its 6 brief reactions" in en and "only for 83%" in en
+    assert "reacted to 60% without a barge-in and barged in on 10%" in en
+    assert "Of these 6 reactions" in en and "only for 83%" in en
     assert "At 80% of the 5 turn ends of A" in en and "(20% of the turn ends before" in en
     assert "at 20% it started none" in en
     assert "median of +0.30 s" in en
     ja = describe(rows["m"], "ja")
-    assert "ポーズ 10 件のうち、30% で反応せず、60% で短く反応し、10% で割り込みました。" in ja
+    assert "ポーズ 10 件のうち、30% で反応せず、60% で反応し(割り込みとは判定せず)、10% で割り込みました。" in ja
     assert "話し終わり 5 件のうち、80% で" in ja and "中央値 +0.30 秒" in ja
 
     old = describe(rows["old"])                              # transcript outcomes only

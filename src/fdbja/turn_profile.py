@@ -28,8 +28,12 @@ of the transcript-based outcome:
 
 * ``pause_no_reaction`` / ``pause_barge_in``: the two rates of the
   leaderboard (the rule that was checked against listeners).
-* ``pause_brief``: share of pauses with a reaction and no barge-in, and
-  what those reactions were according to the transcript:
+* ``pause_brief``: share of pauses with a reaction that the rule does not
+  call a barge-in. Most are short, but not all: speech that had started
+  before the pause belongs here even when it goes on after A resumes.
+  ``brief_from_before`` is the share of them that had started before the
+  pause, ``brief_after_resume`` the share that went on for 0.5 s or more
+  after A resumed. What they were according to the transcript:
   ``brief_backchannel`` (backchannel words or laughter only),
   ``brief_other`` (other words) and ``brief_no_text`` (nothing transcribed:
   a breath, noise, or speech the ASR missed). These three are a reference:
@@ -107,8 +111,8 @@ def classify_reaction(row: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]
     """``(reaction, text)`` of a Pause event from the audio-based rule.
 
     reaction: ``barge_in`` (interrupt = 1), ``none`` (no reaction, no
-    barge-in) or ``brief`` (reacted, no barge-in); ``None`` when the rule
-    was not scored. text (brief reactions only): ``backchannel`` /
+    barge-in) or ``brief`` (reacted, no barge-in by the rule; not necessarily
+    short, see ``reaction_seconds``); ``None`` when the rule was not scored. text (brief reactions only): ``backchannel`` /
     ``other`` / ``no_text``; ``None`` when the results have no character
     counts (written by an older ``score-offline``)."""
     if row.get("no_response") is None or row.get("interrupt") is None:
@@ -123,6 +127,10 @@ def classify_reaction(row: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]
     return "brief", "no_text" if n == 0 else ("backchannel" if r == 0 else "other")
 
 
+#: how the reaction to a pause went on (reports only, not scored)
+REACTION_DETAIL = ("reaction_from_before", "reaction_seconds", "reaction_after_resume")
+#: a reaction that goes on this long after A resumed is reported (seconds)
+AFTER_RESUME = 0.5
 CLASSIFIERS = {"pause": classify_pause, "smooth_tt": classify_smooth_tt}
 WINDOWS = {
     "pause": lambda r: (r["t_start"], r["t_end"]),
@@ -153,6 +161,7 @@ def event_rows(results: Dict[str, Any]) -> List[Dict[str, Any]]:
             "no_response": r.get("no_response") if task == "pause" else None,
             "interrupt": r.get("interrupt") if task == "pause" else None,
             "reaction": reaction, "reaction_text": text,
+            **{k: r.get(k) if task == "pause" else None for k in REACTION_DETAIL},
             "system_segments": " ".join(_fmt_seg(s) for s in r["sys_segments"]),
         })
     return out
@@ -177,6 +186,8 @@ def profile_rows(events: List[Dict[str, Any]], results: Dict[str, Any],
         brief = [e for e in pe if e.get("reaction") == "brief"] if scored else []
         texts = [e["reaction_text"] for e in brief]
         has_text = bool(brief) and all(t is not None for t in texts)
+        # results written by an earlier version do not have the detail
+        detail = bool(brief) and all(e.get("reaction_seconds") is not None for e in brief)
 
         def mean(key, pe=pe, scored=scored):
             return round(sum(e[key] for e in pe) / len(pe), 4) if scored else None
@@ -197,6 +208,12 @@ def profile_rows(events: List[Dict[str, Any]], results: Dict[str, Any],
             "pause_barge_in": mean("interrupt"),
             "pause_brief": round(len(brief) / len(pe), 4) if scored else None,
             "pause_brief_n": len(brief) if scored else None,
+            "brief_from_before": (round(float(np.mean([e["reaction_from_before"]
+                                                       for e in brief])), 4)
+                                  if detail else None),
+            "brief_after_resume": (round(float(np.mean([
+                e["reaction_after_resume"] >= AFTER_RESUME - 1e-9 for e in brief])), 4)
+                if detail else None),
             "brief_backchannel": _rate(texts, "backchannel") if has_text else None,
             "brief_other": _rate(texts, "other") if has_text else None,
             "brief_no_text": _rate(texts, "no_text") if has_text else None,
@@ -253,19 +270,29 @@ def describe(row: Dict[str, Any], lang: str = "en") -> str:
         none = max(0.0, 1.0 - brief - barge)
         if ja:
             out.append(f"A のターンの途中のポーズ {n} 件のうち、{pct(none)} で反応せず、"
-                       f"{pct(brief)} で短く反応し、{pct(barge)} で割り込みました。")
+                       f"{pct(brief)} で反応し(割り込みとは判定せず)、{pct(barge)} で割り込みました。")
         else:
             out.append(f"It gave no reaction to {pct(none)} of the {n} pauses inside A's turn, "
-                       f"reacted briefly to {pct(brief)} and barged in on {pct(barge)}.")
+                       f"reacted to {pct(brief)} without a barge-in and barged in on {pct(barge)}.")
+        if row.get("pause_brief_n") and row.get("brief_from_before") is not None:
+            k = row["pause_brief_n"]
+            before, after = (round(k * row[c]) for c in
+                             ("brief_from_before", "brief_after_resume"))
+            if ja:
+                out.append(f"割り込みと判定しなかった反応 {k} 件のうち、ポーズの前から話していたものが {before} 件、"
+                           f"A の再開後も {AFTER_RESUME:g} 秒以上続いたものが {after} 件です。")
+            else:
+                out.append(f"Of these {k} reactions, {before} had started before the pause and "
+                           f"{after} went on for {AFTER_RESUME:g} s or more after A resumed.")
         if row.get("pause_brief_n") and row.get("brief_backchannel") is not None:
             k = row["pause_brief_n"]
             bc, other, no_text = (pct(row[c]) for c in
                                   ("brief_backchannel", "brief_other", "brief_no_text"))
             if ja:
-                out.append(f"短い反応 {k} 件の書き起こしは、相槌語だけが {bc}、ほかの語を含むものが {other}、"
+                out.append(f"この反応 {k} 件の書き起こしは、相槌語だけが {bc}、ほかの語を含むものが {other}、"
                            f"文字なしが {no_text} でした(ASR に依存する参考値)。")
             else:
-                out.append(f"Of its {k} brief reactions, the transcript has backchannel words "
+                out.append(f"Of these {k} reactions, the transcript has backchannel words "
                            f"only for {bc}, other words for {other} and no text for {no_text} "
                            f"(a reference that depends on the ASR).")
     elif n:
@@ -354,20 +381,25 @@ def write_markdown(path: str, rows: List[Dict[str, Any]], thresholds: Dict[str, 
             "",
             "Pause reaction (audio-based rule, the one used for the ranking):",
             "",
-            "| system | no reaction | barge-in | brief reaction | "
-            "of brief: backchannel words only | other words | no text |",
-            "|---|---:|---:|---:|---:|---:|---:|",
+            "| system | no reaction | barge-in | reaction without barge-in | "
+            "of these: from before the pause | went on after A resumed | "
+            "backchannel words only | other words | no text |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
         ]
         for r in scored:
             lines.append(
                 f"| {r['model']} | {_fmt(r['pause_no_reaction'], 1)} | "
                 f"{_fmt(r['pause_barge_in'], 1)} | {_fmt(r['pause_brief'], 1)} "
-                f"({r['pause_brief_n']}) | {_fmt(r['brief_backchannel'], 1)} | "
+                f"({r['pause_brief_n']}) | {_fmt(r['brief_from_before'], 1)} | "
+                f"{_fmt(r['brief_after_resume'], 1)} | {_fmt(r['brief_backchannel'], 1)} | "
                 f"{_fmt(r['brief_other'], 1)} | {_fmt(r['brief_no_text'], 1)} |")
         lines += [
             "",
-            "brief reaction = reacted in the pause without barging in (count in "
-            "parentheses). The three shares on the right split those reactions by the "
+            "reaction without barge-in = voiced in the pause and not a barge-in by the "
+            "rule (count in parentheses). It is not always short: speech that had started "
+            "before the pause is not a barge-in even when it goes on after A resumes "
+            f"(`went on`: {AFTER_RESUME:g} s or more). The three shares on the right split "
+            "those reactions by the "
             "transcript: a reference that depends on the ASR and its character times, "
             "not used for the ranking and not checked against listeners. A pause can "
             "count as both no reaction and barge-in (overlap before the pause), so the "
