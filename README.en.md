@@ -262,6 +262,28 @@ the turn ends the response started inside that range. The `--json` output is unc
 - Energy-based: noise, laughter and breaths are not told apart from speech, and noise, cross-talk between the
   channels, clipping and a very low recording level shift the numbers ("Supported recording conditions" below).
 
+#### Checking the measurement itself (`fdbja self-check`)
+
+```bash
+uv run fdbja self-check                          # about 10 s; exit status 1 when a limit is exceeded
+uv run fdbja self-check --set vad.margin_db=12   # check a changed detector setting
+```
+
+The command synthesises two-channel recordings in which the time of every onset and offset is known, and compares
+them with what `measure` returns. Use it before measuring your own recordings, to see that the installation works and
+that a changed detector setting still finds the events.
+
+- Seven conditions inside the supported range (three sampling rates, noise at an SNR of 25 dB, a leak of -30 dB one way
+  and of -40 dB both ways, speech at -40 dBFS) must give at most 2 % missed, extra or differently classified events, a
+  mean latency error within 0.03 s, a 95th percentile of the absolute error of at most 0.06 s, and no warning.
+- In two conditions outside the range (SNR 15 dB, a leak of -15 dB) only the warning of `measure` is checked.
+- With the default settings no event is missed or added, and latencies come out about 0.02 s short on average: a frame
+  (0.02 s) that holds any voice counts as voice, so a silence between abrupt edges is measured one frame short.
+- This shows correctness on a synthetic signal with clear edges. **It does not show the error on real speech**, which
+  begins and ends softly, or in a reverberant room.
+- Settings that redefine the events (`turn_min_seconds`, ...) are refused, because the schedule is written for the
+  default definitions.
+
 #### Supported recording conditions
 
 What follows was **checked on artificially degraded recordings only**; it was **not checked on real room noise,
