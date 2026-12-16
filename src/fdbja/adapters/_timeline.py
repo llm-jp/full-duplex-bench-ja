@@ -163,6 +163,34 @@ def build_timeline(events, received: np.ndarray, sample_rate: int,
     return out if max_samples is None else out[:max_samples]
 
 
+def discarding_interruptions(record: dict) -> list[float]:
+    """Times of the interruption notices at which the playing client of a saved
+    record threw audio away: audio that was queued, or audio of the same
+    response that was still to arrive. A notice that comes after everything
+    has been played discards nothing, and the rules other than ``playout``
+    ignore the notices."""
+    if record.get("rule") != "playout":
+        return []
+    queue = _Queue(record["sample_rate"], flush=True)
+    last, times = None, []
+    for e in record["events"]:
+        if e["type"] == "interruption":
+            last = float(e["t"])
+            if any(n > 0 for n in _lost(queue, last)):
+                times.append(last)
+            queue.interrupt(last)
+        elif e["type"] == "audio":
+            if not queue.audio(e["t"], e["n"], 0, e.get("item")) and last not in times:
+                times.append(last)
+    return times
+
+
+def _lost(queue: _Queue, t: float) -> list[int]:
+    """Samples of every queued span that lie after ``t``."""
+    ts = int(t * queue.sample_rate)
+    return [start + n - max(start, ts) for start, n, _, _ in queue.spans if start + n > ts]
+
+
 class ResponseTimeline:
     """Collects what an adapter receives during one clip.
 
