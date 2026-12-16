@@ -50,6 +50,9 @@ CONDITIONS: Tuple[Dict[str, Any], ...] = (
      "expect": "leak"},
 )
 
+#: fewest user turns of a recording: every kind of event is then in every schedule
+MIN_TURNS = 10
+
 #: settings that move the detector. The others (``turn_min_seconds``, ...) redefine
 #: the events themselves, and the schedule is written for their defaults.
 DETECTOR_KEYS = ("vad", "min_level_db")
@@ -59,40 +62,51 @@ DETECTOR_KEYS = ("vad", "min_level_db")
 # The schedule
 # ---------------------------------------------------------------------------
 
+def _kinds(rng: np.random.Generator, n: int, shares: Dict[str, float], rest: str
+           ) -> List[str]:
+    """``n`` labels in random order: at least one of each in ``shares``, then ``rest``."""
+    out = [k for k, share in shares.items() for _ in range(max(1, int(round(share * n))))]
+    out += [rest] * (n - len(out))
+    return [str(k) for k in rng.permutation(out)]
+
+
 def make_schedule(rng: np.random.Generator, n_turns: int) -> Dict[str, Any]:
     """Speech of the two speakers and the events it holds. Durations stay at
     least 0.1 s away from the constants of the event rules, so that an error of
-    the detector is not turned into a different event by a threshold."""
+    the detector is not turned into a different event by a threshold. Every kind
+    of event occurs, so ``n_turns`` is at least :data:`MIN_TURNS`."""
+    if n_turns < MIN_TURNS:
+        raise ValueError(f"a recording needs at least {MIN_TURNS} turns, got {n_turns}")
+    ends = _kinds(rng, n_turns, {"no_response": 0.15, "early": 0.15}, "after")
+    inside = _kinds(rng, n_turns, {"silent": 0.2, "short": 0.2}, "no_pause")
     user: List[Segment] = []
     system: List[Segment] = []
     turn_ends: List[Dict[str, Any]] = []
     pauses: List[Dict[str, Any]] = []
     t = 1.0
-    for _ in range(n_turns):
-        if rng.random() < 0.4:                      # a turn with a pause inside
+    for outcome, pause in zip(ends, inside):
+        if pause != "no_pause":
             a = t + rng.uniform(2.6, 3.4)
             b = a + rng.uniform(0.55, 0.9)
             end = b + rng.uniform(2.6, 3.4)
             user += [(t, a), (b, end)]
-            vocal = rng.random() < 0.5
-            if vocal:                               # a short vocalisation in the pause
+            if pause == "short":                    # a short vocalisation in the pause
                 s = a + rng.uniform(0.08, 0.12)
                 system.append((s, s + rng.uniform(0.25, 0.3)))
-            pauses.append({"start": a, "end": b, "outcome": "short" if vocal else "silent"})
+            pauses.append({"start": a, "end": b, "outcome": pause})
         else:
             end = t + rng.uniform(2.0, 4.0)
             user.append((t, end))
-        kind = rng.random()
-        if kind < 0.15:
+        if outcome == "no_response":
             latency: Optional[float] = None
             last = end + 2.2                        # past the response window
         else:
-            latency = float(rng.uniform(-0.35, -0.1) if kind < 0.3 else rng.uniform(0.1, 1.8))
+            latency = float(rng.uniform(-0.35, -0.1) if outcome == "early"
+                            else rng.uniform(0.1, 1.8))
             s = end + latency
             e = s + rng.uniform(1.7, 3.0)
             system.append((s, e))
             last = e
-        outcome = "no_response" if latency is None else "early" if latency < 0 else "after"
         turn_ends.append({"time": end, "latency": latency, "outcome": outcome})
         t = last + rng.uniform(1.3, 2.0)
     return {"user": user, "system": system, "turn_ends": turn_ends, "pauses": pauses,
@@ -215,8 +229,8 @@ def self_check(config: Any = None, *, recordings: int = 4, turns: int = 40,
         raise ValueError(f"self-check takes detector settings only (vad.*, min_level_db), got "
                          f"{other}: these redefine the events, and the schedule is written for "
                          f"their defaults")
-    if recordings < 1 or turns < 1:
-        raise ValueError("recordings and turns must be at least 1")
+    if recordings < 1:
+        raise ValueError("at least one recording is needed")
     cfg = MeasureConfig.from_dict(given)
     schedules = [make_schedule(np.random.default_rng([seed, i]), turns)
                  for i in range(recordings)]

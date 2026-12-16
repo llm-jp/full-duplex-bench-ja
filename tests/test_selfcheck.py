@@ -26,8 +26,17 @@ class ScheduleTest(unittest.TestCase):
                          {"after", "early", "no_response"})
         self.assertEqual({p["outcome"] for p in s["pauses"]}, {"short", "silent"})
 
+    def test_the_shortest_schedule_holds_every_kind_of_event(self):
+        for seed in range(50):
+            s = sc.make_schedule(np.random.default_rng(seed), sc.MIN_TURNS)
+            self.assertEqual({e["outcome"] for e in s["turn_ends"]},
+                             {"after", "early", "no_response"})
+            self.assertEqual({p["outcome"] for p in s["pauses"]}, {"short", "silent"})
+        with self.assertRaisesRegex(ValueError, "at least 10 turns"):
+            sc.make_schedule(np.random.default_rng(0), sc.MIN_TURNS - 1)
+
     def test_audio_is_where_the_schedule_says(self):
-        s = sc.make_schedule(np.random.default_rng(1), 3)
+        s = sc.make_schedule(np.random.default_rng(1), 10)
         x = sc.synthesise(s, np.random.default_rng(2), level_db=-26.0)
         a, b = s["user"][0]
         rms = np.sqrt(np.mean(x[int(a * 16000):int(b * 16000), 0] ** 2))
@@ -70,7 +79,7 @@ class SelfCheckTest(unittest.TestCase):
         self.assertIn("does not show the error on real speech", text)
 
     def test_a_detector_that_hears_nothing_fails(self):
-        r = sc.self_check({"min_level_db": -10.0}, recordings=1, turns=5)
+        r = sc.self_check({"min_level_db": -10.0}, recordings=1, turns=10)
         self.assertFalse(r["passed"])
         self.assertIn("wrong_share", r["conditions"][0]["failed"])
         self.assertIn("FAILED", sc.format_report(r))
@@ -90,11 +99,11 @@ class CommandTest(unittest.TestCase):
     def test_exit_status_and_json(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "r.json")
-            code, out, _ = self.run_cli("--recordings", "1", "--turns", "8", "--json", path)
+            code, out, _ = self.run_cli("--recordings", "1", "--turns", "10", "--json", path)
             self.assertEqual(code, 0, out)
             with open(path, encoding="utf-8") as f:
                 self.assertTrue(json.load(f)["passed"])
-        code, out, _ = self.run_cli("--recordings", "1", "--turns", "3",
+        code, out, _ = self.run_cli("--recordings", "1", "--turns", "10",
                                     "--set", "min_level_db=-10")
         self.assertEqual(code, 1)
         code, _, err = self.run_cli("--set", "turn_min_seconds=4")

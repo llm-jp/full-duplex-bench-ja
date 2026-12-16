@@ -299,7 +299,7 @@ def main(argv=None) -> int:
     p.add_argument("--recordings", type=int, default=4,
                    help="recordings per condition (default 4)")
     p.add_argument("--turns", type=int, default=40,
-                   help="user turns per recording (default 40)")
+                   help="user turns per recording (default 40, at least 10)")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--json", default=None, help="also write the result")
 
