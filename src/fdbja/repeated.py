@@ -210,14 +210,33 @@ def t_quantile(df: float, p: float) -> float:
 # The acquisition x clip table of one system
 # ---------------------------------------------------------------------------
 
+def _event_identity(e: Dict[str, Any]) -> Optional[Tuple]:
+    """What makes two rows the same event of a clip: its number and its place in
+    the clip (``None`` when the row does not say)."""
+    if e.get("event_index") is None:
+        return None
+    return (str(e["event_index"]),
+            *(None if e.get(k) is None else round(float(e[k]), 3) for k in ("t_start", "t_end")))
+
+
+def _same(sets: Sequence[Optional[set]]) -> bool:
+    """Whether the event sets that are known are the same."""
+    known = [s for s in sets if s is not None]
+    return all(s == known[0] for s in known[1:])
+
+
 def _event_tables(results: Sequence[Dict[str, Any]], task: str, value: str,
                   models: Optional[Sequence[str]], common_clips: bool,
                   ) -> Tuple[List[str], List[str], Dict[str, Tuple[np.ndarray, np.ndarray]],
-                             Dict[str, int]]:
+                             Dict[str, Any]]:
     if models and len(set(models)) != len(models):
         twice = sorted({m for m in models if list(models).count(m) > 1})
         raise ValueError("a system is named more than once: " + ", ".join(twice))
     per_run: List[Dict[str, Dict[str, List[float]]]] = []
+    # which events each clip has, per acquisition and system: with a value, and all
+    valued: List[Dict[Tuple[str, str], set]] = []
+    scored: List[Dict[Tuple[str, str], set]] = []
+    without_value: List[Tuple[int, str, str]] = []      # acquisition, system, clip
     not_finite = repeated = 0
     for k, res in enumerate(results):
         events = res.get("events") if isinstance(res, dict) else None
@@ -226,8 +245,16 @@ def _event_tables(results: Sequence[Dict[str, Any]], task: str, value: str,
                              "(no list of events)")
         cells: Dict[str, Dict[str, List[float]]] = {}
         seen_events = set()
+        valued.append({})
+        scored.append({})
         for e in events:
-            if not isinstance(e, dict) or e.get("task") != task or e.get(value) is None:
+            if not isinstance(e, dict) or e.get("task") != task:
+                continue
+            where, which = (str(e.get("model")), str(e.get("clip"))), _event_identity(e)
+            if which is not None:
+                scored[k].setdefault(where, set()).add(which)
+            if e.get(value) is None:
+                without_value.append((k, *where))
                 continue
             if e.get("model") is None or e.get("clip") is None:
                 raise ValueError(f"acquisition {k + 1}: an event of {task!r} has no model "
@@ -247,6 +274,8 @@ def _event_tables(results: Sequence[Dict[str, Any]], task: str, value: str,
             cell = cells.setdefault(str(e["model"]), {}).setdefault(str(e["clip"]), [0.0, 0])
             cell[0] += x
             cell[1] += 1
+            if which is not None:
+                valued[k].setdefault(where, set()).add(which)
         per_run.append(cells)
     seen = sorted(set().union(*[set(c) for c in per_run])) if per_run else []
     names = list(models) if models else seen
@@ -262,12 +291,25 @@ def _event_tables(results: Sequence[Dict[str, Any]], task: str, value: str,
     if common_clips:
         every = [c for c in clips
                  if all(c in cells[m] for cells in per_run for m in names)
-                 and all(len({cells[m][c][1] for cells in per_run}) == 1 for m in names)]
+                 and all(len({cells[m][c][1] for cells in per_run}) == 1 for m in names)
+                 and all(_same([v.get((m, c)) for v in found for m in names])
+                         for found in (valued, scored))]
         dropped, clips = len(clips) - len(every), every
         if not clips:
             raise ValueError("no clip has the same events for every system in every "
                              "acquisition")
     index = {c: i for i, c in enumerate(clips)}
+    no_value: Dict[str, List[int]] = {}
+    for k, m, c in without_value:
+        if not common_clips or c in index:      # of the clips the values are from
+            no_value.setdefault(m, [0] * len(results))[k] += 1
+    # clips that both systems of a pair have, with other events in one of them
+    other_events = {}
+    for a, b in itertools.combinations(names, 2):
+        bad = [c for c in clips
+               if not _same([v.get((m, c)) for v in scored for m in (a, b)])]
+        if bad:
+            other_events[a, b] = len(bad)
     tables = {}
     for m in names:
         s = np.zeros((len(per_run), len(clips)))
@@ -278,7 +320,8 @@ def _event_tables(results: Sequence[Dict[str, Any]], task: str, value: str,
                     s[k, index[c]], n[k, index[c]] = tot, cnt
         tables[m] = (s, n)
     return names, clips, tables, {"not_finite": not_finite, "clips_dropped": dropped,
-                                  "repeated": repeated}
+                                  "repeated": repeated, "other_events": other_events,
+                                  "without_value": no_value}
 
 
 def event_tables(results: Sequence[Dict[str, Any]], task: str = DEFAULT_TASK,
@@ -289,8 +332,8 @@ def event_tables(results: Sequence[Dict[str, Any]], task: str = DEFAULT_TASK,
     each acquisition. ``S[k, c]`` is the sum of ``value`` over the events of clip
     ``c`` in acquisition ``k`` and ``N[k, c]`` their number (events whose value is
     missing or not finite are left out). With ``common_clips`` only the clips
-    for which every system has the same number of events in every acquisition
-    are kept."""
+    for which every system has the same events (number and place in the clip) in
+    every acquisition are kept."""
     return _event_tables(results, task, value, models, common_clips)[:3]
 
 
@@ -477,8 +520,9 @@ def compare_runs(results: Sequence[Dict[str, Any]], margin: float, task: str = D
     the largest difference treated as none, in the unit of ``value``. The
     statement is decided on the unrounded interval; with two or more
     acquisitions it is made only when the acquisition x clip interval can be
-    built (the same events in every acquisition). ``common_clips`` keeps only
-    the clips for which every system has the same number of events in every
+    built (the same events in every acquisition), and only for two systems that
+    were scored on the same events of the clips they share. ``common_clips``
+    keeps only the clips for which every system has the same events in every
     acquisition."""
     if not results:
         raise ValueError("no acquisitions")
@@ -553,6 +597,19 @@ def compare_runs(results: Sequence[Dict[str, Any]], margin: float, task: str = D
                         + "): their values and differences are not on the same set of clips; "
                         "--common-clips keeps only the clips with the same events for every "
                         "system in every acquisition")
+    if info["other_events"]:
+        warnings.append("not the same events were scored on clips that both systems have ("
+                        + ", ".join(f"{a} − {b}: {v} of {c} clips"
+                                    for (a, b), v in info["other_events"].items())
+                        + "): the event numbers or their times differ, so nothing is stated "
+                        "for these pairs; score the systems with the same evaluation set and "
+                        "detection settings, or use --common-clips")
+    no_value = {m: v for m, v in info["without_value"].items() if m in names}
+    if no_value:
+        warnings.append(f"events without {value!r} are left out of the values ("
+                        + ", ".join(f"{m}: {sum(v)} of {sum(v) + int(tables[m][1].sum())}"
+                                    for m, v in sorted(no_value.items()))
+                        + "): missing output, or a value that exists for some events only")
     if info["clips_dropped"]:
         warnings.append(f"{info['clips_dropped']} clip(s) without the same events for every "
                         "system in every acquisition were left out (--common-clips)")
@@ -594,6 +651,8 @@ def compare_runs(results: Sequence[Dict[str, Any]], margin: float, task: str = D
                  "per_acquisition": [_r(v) for v in per_run[m]],
                  "n_events": [int(x) for x in tables[m][1].sum(axis=1)],
                  "intervals": {"clip": _out(clip_iv), "acquisition_and_clip": _out(comp_iv)}}
+        if m in no_value:
+            entry["n_events_without_value"] = no_value[m]
         if z[m] is not None:
             vc = variance_components(z[m])
             entry["components"] = {key: _r(vc[key]) for key in
@@ -616,6 +675,8 @@ def compare_runs(results: Sequence[Dict[str, Any]], margin: float, task: str = D
         # two or more acquisitions whose events differ: the clip interval leaves
         # the variation between acquisitions out, and nothing is stated on it
         stated = judge(final, margin) if k == 1 or zd is not None else None
+        if (a, b) in info["other_events"]:      # a difference between other events
+            stated = None
         entry = {"a": a, "b": b, "difference": _r(point), "interval": _out(final),
                  "interval_from": which, "statement": stated,
                  "intervals": {"clip": _out(clip_iv), "acquisition_and_clip": _out(comp_iv)}}
