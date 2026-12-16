@@ -152,14 +152,18 @@ ASR_META = ".fdbja-asr-meta"
 
 
 def write_asr_meta(asr_dir: str, backend: str, options: Dict[str, Any],
-                   gate: Dict[str, Any], tail_silence_s: float = None) -> None:
-    """Record which ASR wrote the transcripts of one ``<task>_<model>_asr``."""
+                   gate: Dict[str, Any], tail_silence_s=None) -> None:
+    """Record which ASR wrote the transcripts of one ``<task>_<model>_asr``.
+
+    ``tail_silence_s`` is ``"mixed"`` while a run replaces transcripts made with
+    another value; it stays so when the run does not finish."""
     os.makedirs(asr_dir, exist_ok=True)
     meta = {"backend": backend,
             "options": {k: v for k, v in (options or {}).items() if k != "device"},
             "silence_gate": gate or {}}
     if tail_silence_s is not None:
-        meta["tail_silence_s"] = float(tail_silence_s)
+        meta["tail_silence_s"] = ("mixed" if tail_silence_s == "mixed"
+                                  else float(tail_silence_s))
     with open(os.path.join(asr_dir, ASR_META), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=1)
 
@@ -175,9 +179,10 @@ def read_asr_meta(asr_dir: str) -> Optional[Dict[str, Any]]:
 def asr_label(meta: Optional[Dict[str, Any]]) -> Optional[str]:
     """Backend name of a transcript record, with the tail silence when it was set."""
     name = meta and meta.get("backend")
-    if not name or meta.get("tail_silence_s") is None:
+    tail = meta and meta.get("tail_silence_s")
+    if not name or tail is None:
         return name
-    return f"{name} (tail_silence_s={meta['tail_silence_s']:g})"
+    return f"{name} (tail_silence_s={tail if tail == 'mixed' else format(tail, 'g')})"
 
 
 def scoring_conditions(config, asr_backends: Dict[str, Any],

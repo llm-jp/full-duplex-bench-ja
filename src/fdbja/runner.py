@@ -432,17 +432,25 @@ def run_transcribe(config: Config, limit: int = 0, models=None, tasks=None,
             clip_ids = _clip_ids(eval_dir, task, layout)
             # transcripts that this run leaves as they are must not differ in
             # the tail silence from the ones it writes
-            kept = [p for i, clip in enumerate(clip_ids)
-                    if not overwrite or (limit and i >= limit)
-                    for p in [os.path.join(eval_dir, layout["model_asr"].format(
-                        task=task, clip=clip, model=mname))] if os.path.exists(p)]
-            if kept:
-                was = (read_asr_meta(os.path.dirname(kept[0])) or {}).get("tail_silence_s")
-                if was != (None if tail is None else float(tail)):
+            paths = [[os.path.join(eval_dir, layout[k].format(task=task, clip=clip, model=mname))
+                      for k in ("model_wav", "model_asr")] for clip in clip_ids]
+            existing = [a for _, a in paths if os.path.exists(a)]
+            changed = False
+            if existing:
+                asr_dir = os.path.dirname(existing[0])
+                was = (read_asr_meta(asr_dir) or {}).get("tail_silence_s")
+                changed = was != (None if tail is None else float(tail))
+                replaced = {a for i, (w, a) in enumerate(paths)
+                            if overwrite and not (limit and i >= limit) and os.path.exists(w)}
+                if changed and not set(existing) <= replaced:
                     raise ValueError(
-                        f"{task}/{mname}: the existing transcripts were made with "
-                        f"asr.tail_silence_s={was}, the config has {tail}. Use --overwrite "
-                        "(without --limit) to transcribe them again.")
+                        f"{task}/{mname}: existing transcripts were made with "
+                        f"asr.tail_silence_s={was}, the config has {tail}, and this run would "
+                        "keep some of them. Transcribe all of them again (--overwrite without "
+                        "--limit), or remove those that have no response audio.")
+                if changed:
+                    # until every old transcript is replaced
+                    write_asr_meta(asr_dir, name, options, gate, tail_silence_s="mixed")
             if limit:
                 clip_ids = clip_ids[:limit]
             done = skipped = 0
@@ -458,10 +466,12 @@ def run_transcribe(config: Config, limit: int = 0, models=None, tasks=None,
                     continue
                 transcribe_file(asr, model_wav, asr_json, gate=gate,
                                 tail_silence_s=tail)
-                if done == 0:
+                if done == 0 and not changed:
                     write_asr_meta(os.path.dirname(asr_json), name, options, gate,
                                    tail_silence_s=tail)
                 done += 1
+            if changed:
+                write_asr_meta(asr_dir, name, options, gate, tail_silence_s=tail)
             log(f"[{task}/{mname}] transcribed {done} clips"
                 + (f" (kept {skipped} existing)" if skipped else ""))
             total += done
