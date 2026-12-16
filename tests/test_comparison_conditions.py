@@ -249,3 +249,9 @@ def test_common_clips_looks_at_events_without_a_value_too():
     assert rp.compare_runs(res, **KW)["differences"][0]["statement"] is None
     r = rp.compare_runs(res, common_clips=True, **KW)
     assert r["n_clips"] == 39 and r["differences"][0]["statement"] == "different"
+
+
+def test_partial_scoring_of_a_model_with_a_colon_in_its_name():
+    s = _summary("provider:model", coverage={
+        "pause/provider:model": {"clips": 200, "clips_scored": 1, "events": 1}})
+    assert _ranks(report.format_leaderboard(s))["provider:model"] == ("-", "1")

@@ -176,11 +176,9 @@ def conditions_not_recorded(a: Dict[str, Any], b: Dict[str, Any], keys=COMPARABL
     return sorted(set(ca) ^ set(cb))
 
 
-def incomplete(results: Dict[str, Any]) -> List[str]:
-    """What is missing from the scoring, one line per task and system
-    (``coverage`` of ``results.json``; empty when nothing is missing or the
-    results were written before it was recorded)."""
-    out = []
+def _gaps(results: Dict[str, Any]) -> Dict[str, str]:
+    """``{"<task>/<system>": what is missing}`` from ``coverage``."""
+    out = {}
     for key, c in (results.get("coverage") or {}).items():
         parts = []
         if c["clips_scored"] < c["clips"]:
@@ -189,8 +187,15 @@ def incomplete(results: Dict[str, Any]) -> List[str]:
         if n is not None and n < c["events"]:
             parts.append(f"the pause reaction penalty on {n} of {c['events']} events")
         if parts:
-            out.append(f"{key}: " + ", ".join(parts))
+            out[key] = ", ".join(parts)
     return out
+
+
+def incomplete(results: Dict[str, Any]) -> List[str]:
+    """What is missing from the scoring, one line per task and system
+    (``coverage`` of ``results.json``; empty when nothing is missing or the
+    results were written before it was recorded)."""
+    return [f"{key}: {what}" for key, what in _gaps(results).items()]
 
 
 def format_leaderboard(results: Dict[str, Any],
@@ -215,8 +220,7 @@ def format_leaderboard(results: Dict[str, Any],
                   "Score with metrics.pause_response enabled (it needs the output audio)."]
     ranked: Dict[str, List[Dict[str, Any]]] = {}
     ref_rows = leaderboard_rows(reference, "ref") if reference is not None else []
-    gaps = {"": incomplete(results), "ref": incomplete(reference or {})}
-    partial = {source: {g.split(":", 1)[0] for g in lines} for source, lines in gaps.items()}
+    partial = {"": _gaps(results), "ref": _gaps(reference or {})}
     # the scored audio was not made by the recorded rule: the rule is unknown
     doubts = {"": timeline_doubts(results), "ref": timeline_doubts(reference or {})}
     wrong = {source: {k for k, v in d.items() if NOT_CHECKED not in v}
@@ -252,9 +256,9 @@ def format_leaderboard(results: Dict[str, Any],
                 tag = " [ref]" if source else ""
                 notes += [f"WARNING: no rank: {key}{tag}: timeline {rule}" if key in wrong[source]
                           else f"NOTE: {key}{tag}: timeline {rule}"]
-    for source, lines in gaps.items():
-        notes += [f"NOTE: incomplete, no rank: {g}" + (" [ref]" if source else "")
-                  for g in lines if g.split("/", 1)[0] in LEADERBOARD_TASKS]
+    for source, found in partial.items():
+        notes += [f"NOTE: incomplete, no rank: {key}: {what}" + (" [ref]" if source else "")
+                  for key, what in found.items() if key.split("/", 1)[0] in LEADERBOARD_TASKS]
     rows += ref_rows
     rank_p = _ranks(ranked["pause"], "pause", True)
     rank_s = _ranks(ranked["smooth_tt"], "smooth_tt", False)
