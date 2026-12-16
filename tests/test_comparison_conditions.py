@@ -10,6 +10,7 @@ from fdbja import repeated as rp
 from fdbja import report
 from fdbja.cli import main
 from fdbja.config import Config
+from fdbja.response_check import NOT_CHECKED
 from fdbja.runner import score_offline
 
 
@@ -221,3 +222,30 @@ def test_backend_of_another_task_does_not_matter():
     b["asr_by_model"]["smooth_tt/b"] = "y"
     text = report.format_leaderboard(a, b)
     assert _ranks(text)["b [ref]"] == ("1", "-") and "asr: 'x' vs 'y'" in text
+
+
+def test_all_backends_of_a_task_are_compared():
+    a = _summary("a", asr="x", asr_by_model={"smooth_tt/a": "x", "smooth_tt/a2": "y"})
+    b = _summary("b", asr="x", asr_by_model={"smooth_tt/b": "x"})
+    text = report.format_leaderboard(a, b)
+    assert _ranks(text)["b [ref]"] == ("1", "-") and "asr: 'x' and 'y' vs 'x'" in text
+
+
+def test_timeline_that_does_not_fit_the_scored_audio():
+    a = _summary("a", rule="playout (the scored audio differs from the record)")
+    text = report.format_leaderboard(a, _summary("b"))
+    assert _ranks(text)["a"] == ("-", "-") and _ranks(text)["b [ref]"] == ("1", "1")
+    assert "WARNING: no rank: pause/a: timeline playout (the scored audio differs" in text
+    ref = _summary("b", rule="playout (the scored audio differs from the record)")
+    assert _ranks(report.format_leaderboard(_summary("a"), ref))["b [ref]"] == ("-", "-")
+    text = report.format_leaderboard(_summary("a", rule=f"playout ({NOT_CHECKED})"), _summary("b"))
+    assert _ranks(text)["a"] == ("1", "1") and f"NOTE: pause/a: timeline playout ({NOT_CHECKED})" in text
+
+
+def test_common_clips_looks_at_events_without_a_value_too():
+    res = _acquisitions((0, 3.0, 3.5), (0, 3.0, 3.5))
+    res[0]["events"].append({"task": "pause", "model": "b", "clip": "c20", "event_index": 1,
+                             "t_start": 6.0, "t_end": 6.5, "pause_response": None})
+    assert rp.compare_runs(res, **KW)["differences"][0]["statement"] is None
+    r = rp.compare_runs(res, common_clips=True, **KW)
+    assert r["n_clips"] == 39 and r["differences"][0]["statement"] == "different"

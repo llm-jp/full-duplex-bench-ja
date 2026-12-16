@@ -7,6 +7,8 @@ import json
 import os
 from typing import Any, Dict, List, Optional
 
+from fdbja.response_check import NOT_CHECKED
+
 
 def write_json(results: Dict[str, Any], out_dir: str,
                name: str = "results.json") -> str:
@@ -122,6 +124,22 @@ def timeline_rules(results: Dict[str, Any], tasks=LEADERBOARD_TASKS) -> List[str
                    if v and str(k).split("/", 1)[0] in tasks})
 
 
+def timeline_doubts(results: Dict[str, Any]) -> Dict[str, str]:
+    """``{"<task>/<system>": rule with its note}`` of the systems whose
+    recorded rule was not confirmed on the scored audio."""
+    return {str(k): str(v) for k, v in (results.get("timeline_by_model") or {}).items()
+            if v and " (" in str(v)}
+
+
+def _values(v: Any) -> Any:
+    """What is compared: one value, or the set of those of several systems."""
+    return {_condition_value(x) for x in (v if isinstance(v, tuple) else (v,))}
+
+
+def _shown(v: Any) -> str:
+    return " and ".join(map(repr, v)) if isinstance(v, tuple) else repr(v)
+
+
 def _conditions(r: Dict[str, Any], keys, tasks) -> Dict[str, Any]:
     """The conditions ``keys`` that ``r`` records, the pause settings one by one."""
     out: Dict[str, Any] = {}
@@ -129,13 +147,13 @@ def _conditions(r: Dict[str, Any], keys, tasks) -> Dict[str, Any]:
         if k == "timeline":
             rules = timeline_rules(r, tasks)
             if rules:
-                out[k] = rules[0] if len(rules) == 1 else " and ".join(rules)
+                out[k] = tuple(rules)
         elif k == "asr" and any((r.get("asr_by_model") or {}).values()):
             # the backends of the systems of these tasks; ``asr`` covers all tasks
             used = sorted({str(v) for key, v in r["asr_by_model"].items()
                            if v and str(key).split("/", 1)[0] in tasks})
             if used:
-                out[k] = " and ".join(used)
+                out[k] = tuple(used)
         elif k == "pause_response_settings":
             out.update({f"pause_response.{n}": v for n, v in (r.get(k) or {}).items()})
         elif k in r:
@@ -147,8 +165,8 @@ def condition_mismatches(a: Dict[str, Any], b: Dict[str, Any], keys=COMPARABLE_K
                          tasks=LEADERBOARD_TASKS) -> List[str]:
     """Scoring conditions recorded in both results that differ."""
     ca, cb = _conditions(a, keys, tasks), _conditions(b, keys, tasks)
-    return [f"{k}: {ca[k]!r} vs {cb[k]!r}" for k in ca
-            if k in cb and _condition_value(ca[k]) != _condition_value(cb[k])]
+    return [f"{k}: {_shown(ca[k])} vs {_shown(cb[k])}" for k in ca
+            if k in cb and _values(ca[k]) != _values(cb[k])]
 
 
 def conditions_not_recorded(a: Dict[str, Any], b: Dict[str, Any], keys=COMPARABLE_KEYS,
@@ -199,6 +217,10 @@ def format_leaderboard(results: Dict[str, Any],
     ref_rows = leaderboard_rows(reference, "ref") if reference is not None else []
     gaps = {"": incomplete(results), "ref": incomplete(reference or {})}
     partial = {source: {g.split(":", 1)[0] for g in lines} for source, lines in gaps.items()}
+    # the scored audio was not made by the recorded rule: the rule is unknown
+    doubts = {"": timeline_doubts(results), "ref": timeline_doubts(reference or {})}
+    wrong = {source: {k for k, v in d.items() if NOT_CHECKED not in v}
+             for source, d in doubts.items()}
     for task in LEADERBOARD_TASKS:
         keys = TASK_CONDITIONS[task]
         ranked[task] = rows + ref_rows
@@ -222,7 +244,14 @@ def format_leaderboard(results: Dict[str, Any],
                           "lies; " + ("no rank is given" if r is results
                                       else "[ref] rows get no rank")]
         ranked[task] = [m for m in ranked[task]
-                        if f"{task}/{m['model']}" not in partial[m["source"]]]
+                        if f"{task}/{m['model']}" not in partial[m["source"]]
+                        and f"{task}/{m['model']}" not in wrong[m["source"]]]
+    for source, found in doubts.items():
+        for key, rule in sorted(found.items()):
+            if key.split("/", 1)[0] in LEADERBOARD_TASKS:
+                tag = " [ref]" if source else ""
+                notes += [f"WARNING: no rank: {key}{tag}: timeline {rule}" if key in wrong[source]
+                          else f"NOTE: {key}{tag}: timeline {rule}"]
     for source, lines in gaps.items():
         notes += [f"NOTE: incomplete, no rank: {g}" + (" [ref]" if source else "")
                   for g in lines if g.split("/", 1)[0] in LEADERBOARD_TASKS]

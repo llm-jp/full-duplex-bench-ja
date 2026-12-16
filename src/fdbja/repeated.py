@@ -292,7 +292,8 @@ def _event_tables(results: Sequence[Dict[str, Any]], task: str, value: str,
         every = [c for c in clips
                  if all(c in cells[m] for cells in per_run for m in names)
                  and all(len({cells[m][c][1] for cells in per_run}) == 1 for m in names)
-                 and _same([v.get((m, c)) for v in valued for m in names])]
+                 and all(_same([v.get((m, c)) for v in found for m in names])
+                         for found in (valued, scored))]
         dropped, clips = len(clips) - len(every), every
         if not clips:
             raise ValueError("no clip has the same events for every system in every "
