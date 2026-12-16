@@ -191,3 +191,19 @@ def test_frame_settings_of_the_pause_rule_are_recorded(tmp_path):
     raw["metrics"] = {"pause_response": {"rel_threshold": 0.2}}
     s = score_offline(Config(raw), log=lambda *_: None)["pause_response_settings"]
     assert s["rel_threshold"] == 0.2 and s["frame_rate"] == 20
+
+
+def test_limit_is_a_partial_scoring(tmp_path):
+    r = score_offline(Config(_corpus(tmp_path)), limit=1, log=lambda *_: None)
+    assert r["coverage"]["pause/m"]["clips"] == 2
+    assert r["coverage"]["pause/m"]["clips_scored"] == 1
+    assert _ranks(report.format_leaderboard(r))["m"][0] == "-"
+
+
+def test_incomplete_reference_is_not_ranked():
+    ref = _summary("b", coverage={
+        "pause/b": {"clips": 200, "clips_scored": 1, "events": 1},
+        "smooth_tt/b": {"clips": 200, "clips_scored": 200, "events": 197}})
+    text = report.format_leaderboard(_summary("a"), ref)
+    assert _ranks(text)["b [ref]"] == ("-", "1") and _ranks(text)["a"] == ("1", "1")
+    assert "pause/b: 1 of 200 clips scored [ref]" in text

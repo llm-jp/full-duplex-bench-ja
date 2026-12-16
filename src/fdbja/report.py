@@ -191,6 +191,8 @@ def format_leaderboard(results: Dict[str, Any],
                   "Score with metrics.pause_response enabled (it needs the output audio)."]
     ranked: Dict[str, List[Dict[str, Any]]] = {}
     ref_rows = leaderboard_rows(reference, "ref") if reference is not None else []
+    gaps = {"": incomplete(results), "ref": incomplete(reference or {})}
+    partial = {source: {g.split(":", 1)[0] for g in lines} for source, lines in gaps.items()}
     for task in LEADERBOARD_TASKS:
         keys = TASK_CONDITIONS[task]
         ranked[task] = rows + ref_rows
@@ -213,11 +215,11 @@ def format_leaderboard(results: Dict[str, Any],
                           "rules (" + ", ".join(rules) + "), which decide where a response "
                           "lies; " + ("no rank is given" if r is results
                                       else "[ref] rows get no rank")]
-        partial = {g.split(":", 1)[0] for g in incomplete(results)}
         ranked[task] = [m for m in ranked[task]
-                        if m["source"] == "ref" or f"{task}/{m['model']}" not in partial]
-    notes += [f"NOTE: incomplete, no rank: {g}" for g in incomplete(results)
-              if g.split("/", 1)[0] in LEADERBOARD_TASKS]
+                        if f"{task}/{m['model']}" not in partial[m["source"]]]
+    for source, lines in gaps.items():
+        notes += [f"NOTE: incomplete, no rank: {g}" + (" [ref]" if source else "")
+                  for g in lines if g.split("/", 1)[0] in LEADERBOARD_TASKS]
     rows += ref_rows
     rank_p = _ranks(ranked["pause"], "pause", True)
     rank_s = _ranks(ranked["smooth_tt"], "smooth_tt", False)

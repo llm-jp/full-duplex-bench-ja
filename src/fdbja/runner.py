@@ -158,6 +158,7 @@ def score_offline(config: Config, limit: int = 0,
     clips_seen: Dict[str, Any] = {}   # task/model -> (clips of the set, clips scored)
     for task in tasks:
         clip_ids = _clip_ids(eval_dir, task, layout)
+        n_in_set = len(clip_ids)          # --limit scores a part of the set
         if limit:
             clip_ids = clip_ids[:limit]
         for model in models:
@@ -280,7 +281,7 @@ def score_offline(config: Config, limit: int = 0,
                         row["jsd"] = tr.get("jsd")
                     rows.append(row)
                 n_done += 1
-            clips_seen[f"{task}/{mname}"] = (len(clip_ids), n_done)
+            clips_seen[f"{task}/{mname}"] = (n_in_set, n_done)
             msg = f"[{task}/{mname}] scored {n_done} clips"
             if n_wav_only:
                 msg += (f" ({n_wav_only} with combined.wav but no transcript: "
