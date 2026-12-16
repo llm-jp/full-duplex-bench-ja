@@ -336,6 +336,10 @@ def test_client_stops_are_counted(tmp_path):
     # ... unless the rest of the same response was still on its way
     _notices(events, [(2.6, end - 2.6 - 0.01, "a"), (end + 0.3, 2.0, "a")], [end + 0.05])
     assert stopped_by_client()[1] == ["interruption"]
+    # ... also when a second notice comes before that rest
+    _notices(events, [(2.6, end - 2.6 - 0.01, "a"), (end + 0.8, 2.0, "a")],
+             [end + 0.05, end + 0.5])
+    assert stopped_by_client()[1] == ["interruption"]
     _notices(events, [(2.6, end - 2.6 - 0.01, "a"), (end + 2.0, 2.0, "b")], [end + 0.05])
     assert stopped_by_client()[1] == []
     # audio thrown away earlier than the end of the speech is not its cause
