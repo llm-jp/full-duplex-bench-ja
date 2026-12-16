@@ -2,7 +2,15 @@
 
 **日本語フルデュプレックス音声対話モデル**のターンテイキング評価ツールキット。
 [Full-Duplex-Bench](https://github.com/DanielLin94144/Full-Duplex-Bench)(Lin et al., 2025、[arXiv:2503.04721](https://arxiv.org/abs/2503.04721))の
-評価設計を日本語に持ち込んだもので、**人手注釈を必要としない**のが特徴です。
+評価設計を日本語に持ち込み、**採点の指標を人の判断で見直して作りました(human in the loop)**。
+最初の指標を聴取実験で確かめたところ、Pause では人の判断と逆を向いたため、指標を作り直し、2 回目の聴取実験で人の判断と合うことを確かめています。
+評価クリップの作成と採点は自動で、使うときに人手の注釈は要りません。
+
+![構築の流れ: 人どうしの対話から場面を自動で取り出し、モデルの応答を自動で採点する。Pause の指標は、聴取実験 1 回目の結果で作り直し、2 回目で確かめた](https://raw.githubusercontent.com/llm-jp/full-duplex-bench-ja/main/docs/assets/pipeline.ja.svg)
+
+聴取実験で確かめて採用したのは Pause の指標です。Smooth Turn-Taking は Full-Duplex-Bench と同じ考え方の TOR を使っています。
+クリップを 1 本ずつ人が確認したものではありません。実験の設計と限界は「[Pause の順位に使う指標と提案指標](#pause-の順位に使う指標と提案指標)」にあります。
+
 実対話コーパス(LLM-jp-Zoom1)の一方の話者(A)の音声をモデルに聞かせ、応答のタイミングを採点します。
 評価する場面(話し終わりと、発話の途中のポーズ)は、録音の中の実際の話者交替とポーズから自動で取り出します。
 Smooth Turn-Taking は、対話相手(人間 B)がターンを取った場面でモデルもターンを取るかを測ります。
@@ -23,7 +31,7 @@ Backchanneling(システムの相槌)は事象の定義だけを公開してお�
   ASJ の講演論文(下の「引用」。以下「論文」)と同じ書き起こし(ReazonSpeech-ESPnet で書き起こし、WhisperX で文字の時刻を整列)、既定の MIT チェックポイント(`maai-kyoto/vap_jp_kyoto`、下記)で採点したもので、
   **境界・書き起こし・チェックポイントが違う値は比較できません**(`docs/results.json` の `boundaries` / `asr` / `vap_checkpoint` に記録しています)。
   掲載は Pause Handling と Smooth Turn-Taking の 2 タスクです。bc(相槌)は転写の閾値に依存する実験的タスクとしてコードにだけ残し、既定では採点しません。
-  人の判断との検証(2026-11、クラウドソーシング 150 人)の要点もリーダーボードに載せています。
+  人の判断との検証(2026-11、クラウドソーシング。1 回目は 150 件の回答、2 回目は 42 人)の要点もリーダーボードに載せています。
 - 英語版 README: [README.en.md](https://github.com/llm-jp/full-duplex-bench-ja/blob/main/README.en.md)
 
 **Quick start**(LLM-jp-Zoom1 が手元にある場合。合成データでの 1 分の動作確認は下の「[クイックスタート](#クイックスタート)」1.)
