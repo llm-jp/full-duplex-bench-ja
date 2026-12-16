@@ -574,7 +574,8 @@ You supply the prefixes and the sounds. Your own two-channel recordings work wit
 - **The reference is `none`.** A stop rate alone does not tell a reaction from a turn that happened to end there. Differences are
   taken within a scene, over the scenes scored in every condition.
 - **Only trials in which the system had been speaking for 1 s or more are scored.** Trials just after it started are tabulated
-  separately; trials in which it was not speaking are counted, not scored as 0.
+  separately; trials in which it was not speaking are counted, not scored as 0. This and the level threshold are decided on
+  the audio before the sound alone, so that a loud answer cannot take its own trial out.
 - The same window holds for every condition: went on, paused for less than 1 s, or stopped; after a stop, spoke again during the
   user's speech, spoke after it, or stayed silent. A trial without enough recording is undetermined.
 - **A pause of less than 1 s** can be a hesitation or a quick answer to a short sound. Voice activity does not tell them apart, so
