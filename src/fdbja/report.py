@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any, Dict, List, Optional
 
 from fdbja.response_check import NOT_CHECKED
@@ -111,9 +112,11 @@ def _ranks(rows: List[Dict[str, Any]], key: str, smaller_is_better: bool) -> Dic
 def _condition_value(v: Any) -> Any:
     """The value of a scoring condition without a trailing description:
     ``docs/results.json`` records ``"audio (human-side VAD; ...)"`` where a
-    summary written by ``score-offline`` has ``"audio"``."""
+    summary written by ``score-offline`` has ``"audio"``. A trailing silence
+    given to the recognizer is no description: it changes the transcripts."""
     if isinstance(v, str) and v.strip():
-        return v.split(None, 1)[0].rstrip(".,;:")
+        tail = re.search(r"tail_silence_s=([^\s,;)]+)", v)
+        return v.split(None, 1)[0].rstrip(".,;:") + (f" {tail.group(0)}" if tail else "")
     return v
 
 

@@ -255,3 +255,15 @@ def test_partial_scoring_of_a_model_with_a_colon_in_its_name():
     s = _summary("provider:model", coverage={
         "pause/provider:model": {"clips": 200, "clips_scored": 1, "events": 1}})
     assert _ranks(report.format_leaderboard(s))["provider:model"] == ("-", "1")
+
+
+def test_transcripts_made_with_another_trailing_silence_are_not_ranked_together():
+    def asr(model, name):
+        return _summary(model, asr=name, asr_by_model={f"smooth_tt/{model}": name})
+
+    a = asr("a", "stub (tail_silence_s=1.0)")
+    for other in ("stub (tail_silence_s=5.0)", "stub", "stub (tail_silence_s=mixed)"):
+        text = report.format_leaderboard(a, asr("b", other))
+        assert _ranks(text)["b [ref]"] == ("1", "-") and "WARNING" in text
+    text = report.format_leaderboard(a, asr("b", "stub (tail_silence_s=1.0)"))
+    assert _ranks(text)["b [ref]"] == ("1", "1") and "WARNING" not in text
