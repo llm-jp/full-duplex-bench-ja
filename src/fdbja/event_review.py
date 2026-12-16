@@ -264,10 +264,13 @@ def from_results(results: Dict[str, Any], config: Any, lang: str = "ja",
     taken from the evaluation set of ``config`` (channel A of the clip and the
     output of the system) and the Pause rule is applied to it again; an event
     for which that gives another judgement than ``results`` is reported."""
+    import soundfile as sf
+
     from fdbja.metrics.pause_response import (
         PauseResponseConfig,
         activity_from_wavs,
         judge_event,
+        voice_activity,
         voiced_runs,
     )
     from fdbja.turn_profile import MIN_RESPONSE_CHARS, STT_WINDOW
@@ -293,17 +296,24 @@ def from_results(results: Dict[str, Any], config: Any, lang: str = "ja",
             if os.path.exists(gt) and os.path.exists(out):
                 va_s, va_a, t = activity_from_wavs(gt, out, rule)
                 dt = 1.0 / rule.frame_rate
-                cache[key] = (gt, out, va_s, va_a, t, voiced_runs(va_s, t, dt),
-                              voiced_runs(va_a, t, dt))
+                runs_s, seconds = voiced_runs(va_s, t, dt), len(t) * dt
+                if r["task"] == "smooth_tt":
+                    # its scoring does not end with the clip of the user
+                    m, sr_m = sf.read(out, dtype="float32", always_2d=True)
+                    whole = voice_activity(m[:, min(1, m.shape[1] - 1)], sr_m, rule.frame_rate,
+                                           rule.rel_threshold)
+                    runs_s = voiced_runs(whole, np.arange(len(whole)) * dt, dt)
+                    seconds = max(seconds, len(whole) * dt)
+                cache[key] = (gt, out, va_s, va_a, t, runs_s, voiced_runs(va_a, t, dt), seconds)
             else:
                 missing.append(f"{r['task']} / {r['model']} / {r['clip']}: "
                                + ("音声がありません" if ja else "no audio"))
         c = cache[key]
         if c is None:
             continue
-        gt, out, va_s, va_a, t, runs_s, runs_a = c
+        gt, out, va_s, va_a, t, runs_s, runs_a, seconds = c
         name = f"{r['model']} / {r['clip']} #{r['event_index']}"
-        speech = {"user": runs_a, "system": runs_s, "duration": len(t) / rule.frame_rate}
+        speech = {"user": runs_a, "system": runs_s, "duration": seconds}
         audio = ((gt, 0), (out, 1))
         if r["task"] == "pause":
             j = judge_event(va_s, va_a, t, r["t_start"], r["t_end"], rule, runs=runs_s)

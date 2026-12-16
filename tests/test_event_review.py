@@ -192,3 +192,23 @@ def test_smooth_tt_shows_the_scored_verdict(tmp_path):
         for lang in er.LANGS:
             (item,), _ = er.from_results({"events": [{**row, "TO": to, "onset": onset}]}, cfg, lang)
             assert item["class"] == cls and item["reason"]
+
+
+def test_smooth_tt_response_after_the_end_of_the_clip_is_on_the_page(tmp_path):
+    (tmp_path / "smooth_tt_m_output" / "c0").mkdir(parents=True)
+    (tmp_path / "smooth_tt").mkdir()
+    a = np.stack([_tone([(1, 5)], 5.5, 220)] * 2, 1)
+    m = np.stack([_tone([(1, 5)], 9, 220), _tone([(6, 8)], 9, 330)], 1)
+    sf.write(tmp_path / "smooth_tt" / "c0.wav", a, SR)
+    sf.write(tmp_path / "smooth_tt_m_output" / "c0" / "combined.wav", m, SR)
+    cfg = Config({"corpus": {"eval_dir": str(tmp_path)}, "tasks": ["smooth_tt"]})
+    row = {"task": "smooth_tt", "model": "m", "clip": "c0", "event_index": 0, "TO": 1,
+           "onset": 1.0, "t_start": 5.0, "t_end": 5.5}
+    items, info = er.from_results({"events": [row]}, cfg)
+    assert items[0]["speech"]["system"] == [pytest.approx((6, 8), abs=0.06)]
+    er.write_page(items, info, str(tmp_path / "page"))
+    x, sr = sf.read(tmp_path / "page" / "audio" / "0000.wav")
+    start = json.loads((tmp_path / "page" / "events.json").read_text(encoding="utf-8"))[
+        "events"][0]["audio_start"]
+    assert start + len(x) / sr >= 8.0
+    assert np.abs(x[int((6.5 - start) * sr):int((7.5 - start) * sr)]).max() > 0.01
