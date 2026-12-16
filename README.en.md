@@ -521,7 +521,7 @@ started before A finished, and left unanswered, with the quartiles of the signed
 (talks over / does not react in pauses / stays silent / slow; thresholds are arguments). The names of the
 tendencies describe behaviour and are not a verdict; the thresholds are rough guides and were not checked against
 listeners. At the end of `profile.md` and on the terminal it also says the row of each system in a few sentences
-(`--lang ja` for Japanese): the shares of pauses with no reaction, a brief reaction and a barge-in, the share of
+(`--lang ja` for Japanese): the shares of pauses with no reaction, a reaction without barge-in and a barge-in, the share of
 turn ends where a response started, and the median and quartiles of the response onset, with the counts. The
 sentences restate the table; they apply no threshold and do not compare systems (`compare-runs` is the command
 for differences). It also plots the Pause
@@ -530,7 +530,10 @@ barge-in rate against the Smooth TT no-response share (`profile.png` / `profile.
 outcome and the reason.
 
 On Pause the profile also reports the audio-based rule that ranks the leaderboard: `pause_no_reaction` and
-`pause_barge_in` (the leaderboard rates), and `pause_brief`, the share of pauses with a reaction and no barge-in.
+`pause_barge_in` (the leaderboard rates), and `pause_brief`, the share of pauses with a reaction that the rule does not
+call a barge-in. **Such a reaction is not always short**: speech that had started before the pause is not a barge-in even when
+it goes on after A resumes. `brief_from_before` is the share of them that had started before the pause and
+`brief_after_resume` the share that went on for 0.5 s or more after A resumed.
 The tendency and the figure follow this rule, the one that was checked against listeners. The transcript-based
 talked-through share (= TOR) also counts short reactions slightly over the backchannel limit, so it is larger
 than the barge-in rate for systems that react briefly and stop; up to 0.2.0 such a system could be shown as
@@ -547,6 +550,22 @@ than 10 points for some systems. With few brief reactions the shares are unstabl
 count). It covers reactions inside pauses only, not backchannels while the other speaker is talking.
 `score-offline` stores the two character counts per Pause event (`reaction_chars`, `reaction_residual_chars`),
 not the transcript text.
+
+### Listen to the events
+
+```bash
+uv run fdbja review-events call.wav -o review/                     # your recordings (the detector of measure)
+uv run fdbja review-events --results results/results.json --config configs/default.yaml --model my_model -o review/   # evaluation set
+```
+
+Open `review/index.html`: each event with its audio, the speech segments of both speakers, the interval it was judged in, the
+judgement and the reason. Candidates that were not counted (short turns, turn ends at which the system was already speaking,
+gaps next to the edge of a turn) are listed with the reason, which `measure --json` also writes under `excluded`. By default up
+to 20 events per class are drawn at random and the totals are shown (`--limit 0` = all). With `--results` the Pause rule is
+applied to the present audio again, and the page states how many events are then judged differently from `results.json`.
+
+- Only voice activity and times are measured. Whether a short sound is a backchannel or the start of a turn is **not judged**.
+- Nothing is sent anywhere. The folder contains audio of the recordings: handle it like the recordings.
 
 ### Comparing systems over repeated acquisitions (`fdbja compare-runs`)
 

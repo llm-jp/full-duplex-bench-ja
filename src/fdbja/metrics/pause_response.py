@@ -111,13 +111,40 @@ def judge_event(va_sys: Sequence[bool], va_a: Sequence[bool], times: Sequence[fl
     pre = (t >= gap_start - cfg.pre_window_seconds) & (t < gap_start)
     pre_overlap = round(float((va & vs)[pre].sum()) * dt, 9)
     no_response = 0 if responded else 1
-    interrupt = 1 if (persists or pre_overlap > cfg.pre_overlap_max_seconds) else 0
+    causes = []
+    if persists:
+        causes.append("continued_after_resume")
+    if pre_overlap > cfg.pre_overlap_max_seconds:
+        causes.append("overlap_before_pause")
+    interrupt = 1 if causes else 0
+    reaction = [(s, e) for (s, e), x in zip(runs, in_gap)
+                if x >= cfg.min_response_seconds - TOL]
     return {"no_response": no_response, "interrupt": interrupt,
             "pause_response": no_response + interrupt,
             "pre_overlap": round(pre_overlap, 3),
             # the voiced runs that count as the reaction (>= min_response_seconds in the gap)
-            "reaction_runs": [[round(s, 3), round(e, 3)] for (s, e), x in zip(runs, in_gap)
-                              if x >= cfg.min_response_seconds - TOL]}
+            "reaction_runs": [[round(s, 3), round(e, 3)] for s, e in reaction],
+            # why the event counts as a barge-in (both can hold; empty without one)
+            "interrupt_causes": causes,
+            **reaction_detail(reaction, gap_start, gap_end)}
+
+
+def reaction_detail(runs: Sequence[Sequence[float]], gap_start: float, gap_end: float
+                    ) -> Dict[str, Any]:
+    """What the reaction to a pause looked like, for reports (not scored).
+
+    ``reaction_from_before``: the system was already speaking when the pause
+    began (1) or started in it (0). ``reaction_seconds``: length of the longest
+    run. ``reaction_after_resume``: how long the speech went on after A resumed.
+    All ``None`` without a reaction. A reaction that is not a barge-in by the
+    rule can have started before the pause and can be long: the rule looks at
+    runs that start in the pause."""
+    if not runs:
+        return {"reaction_from_before": None, "reaction_seconds": None,
+                "reaction_after_resume": None}
+    return {"reaction_from_before": int(any(s < gap_start - TOL for s, _ in runs)),
+            "reaction_seconds": round(max(e - s for s, e in runs), 3),
+            "reaction_after_resume": round(max(0.0, max(e for _, e in runs) - gap_end), 3)}
 
 
 def reaction_characters(chars: Sequence[Dict[str, Any]],

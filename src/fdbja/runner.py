@@ -242,7 +242,9 @@ def score_offline(config: Config, limit: int = 0,
                     if boundary is not None and task in boundary["tasks"]:
                         row["vapd_boundary"] = None if bstat is None else bstat["mean_dkl"]
                     if pr_cfg is not None and task == "pause":
-                        for k in ("no_response", "interrupt", "pause_response"):
+                        for k in ("no_response", "interrupt", "pause_response",
+                                  "reaction_from_before", "reaction_seconds",
+                                  "reaction_after_resume"):
                             row[k] = None if prj is None else prj[k]
                         # what the reaction says, as counts only (no transcript text
                         # in the results): characters of the reaction and those left
