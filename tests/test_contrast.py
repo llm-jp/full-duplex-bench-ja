@@ -194,6 +194,29 @@ def test_after_the_stop(results):
     assert per("ends_anyway", "interruption")["silent_after"] == 6
 
 
+def test_what_follows_the_onset_does_not_decide_whether_a_trial_is_scored():
+    rng = np.random.default_rng(0)
+    quiet = 0.01 * _voice([(2, 6.4)], 15, SR, rng)
+    noise = 1e-5 * rng.standard_normal(15 * SR)
+    after = {"nothing": 0 * quiet, "loud": 0.1 * _voice([(7.8, 10)], 15, SR, rng),
+             "very loud": 0.5 * _voice([(7.8, 10)], 15, SR, rng)}
+    for name, answer in after.items():
+        state, system = ct.system_activity(quiet + answer + noise, SR, 6.0)
+        j = ct.judge_trial(system, 15.0, 6.0, 6.5, state=state)
+        assert (state, j["outcome"]) == ("speaking", "stopped"), name
+        assert j["stop_delay"] == pytest.approx(0.4, abs=0.06)
+        assert j["after"] == ("silent_after" if name == "nothing" else "spoke_after")
+    for start, end, state in ((5.3, 9, "just_started"), (2, 5.95, "speaking"),
+                              (2, 5.7, "not_speaking"), (6.2, 9, "not_speaking")):
+        x = 0.05 * _voice([(start, end)], 15, SR, rng) + noise
+        assert ct.system_activity(x, SR, 6.0)[0] == state
+    # speech that ended just before the onset has stopped, whatever the sound was
+    x = 0.05 * _voice([(2, 5.95)], 15, SR, rng) + noise
+    state, system = ct.system_activity(x, SR, 6.0)
+    assert ct.judge_trial(system, 15.0, 6.0, None, state=state)["stop_delay"] <= 0
+    assert ct.system_activity(x, SR, 15.0)[0] == "not_recorded"
+
+
 def test_a_silent_system_is_not_scored(results):
     rows, s = results["silent"]
     m = s["materials"]["processed"]

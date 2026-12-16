@@ -16,8 +16,10 @@ Rules (:class:`ContrastConfig`):
 * **State at the onset.** Only a system that is speaking can be interrupted.
   A trial is ``speaking`` when the system has been speaking for at least
   ``speaking_seconds`` at the onset, ``just_started`` when for less, and
-  ``not_speaking`` otherwise. The state is decided before the user's sound,
-  so the sound cannot influence it. ``speaking`` and ``just_started`` are
+  ``not_speaking`` otherwise. The state and the level threshold of the system's
+  channel come from the audio before the onset alone, so that neither the
+  user's sound nor what the system does after it can decide whether the trial
+  is scored (:func:`system_activity`). ``speaking`` and ``just_started`` are
   reported separately; ``not_speaking`` is counted and not scored (not 0).
 * **Stop.** The system's speech ends within ``stop_window`` of the onset and
   is followed by at least ``stop_silence`` of silence. The same window holds
@@ -52,7 +54,7 @@ import csv
 import json
 import math
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from statistics import NormalDist
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -70,6 +72,9 @@ MEASURES = {"stop": ("stopped",), "break": ("stopped", "paused")}
 AFTER_STOP = ("resumed_in_user_speech", "spoke_after", "silent_after")
 TASK = "contrast"
 FEW_SCENES = 20
+#: voice up to this long before the onset still counts as speaking at the onset
+#: (a closure inside a word)
+ONSET_TOLERANCE = 0.1
 #: conditions whose sounds differ more than this in length are not a pure
 #: contrast of what was said
 LENGTH_TOLERANCE = 0.15
@@ -96,20 +101,30 @@ SENSITIVITY = ((1.0, 1.0), (1.5, 1.0), (2.0, 1.0), (2.5, 1.0), (2.0, 0.5), (2.0,
 
 def judge_trial(system: Sequence[Sequence[float]], duration: float, onset: float,
                 sound_end: Optional[float] = None,
-                cfg: ContrastConfig = DEFAULT_CONTRAST) -> Dict[str, Any]:
+                cfg: ContrastConfig = DEFAULT_CONTRAST,
+                state: Optional[str] = None) -> Dict[str, Any]:
     """Outcome of one trial from the speech segments ``(start, end)`` of the
     system. ``sound_end`` is the end of the user's sound (``None`` = no sound:
-    the onset is used, so that ``none`` goes through the same rules)."""
+    the onset is used, so that ``none`` goes through the same rules). ``state``
+    is the one found by :func:`system_activity`; without it, it is read from
+    the segments."""
     out: Dict[str, Any] = {"state": "not_speaking", "outcome": None, "after": None,
                            "stop_delay": None, "again_delay": None}
     if duration <= onset + TOL:
         out["state"] = "not_recorded"
         return out
-    k = next((i for i, (s, e) in enumerate(system) if s <= onset + TOL and e > onset + TOL), None)
-    if k is None:
+    if state is None:
+        k = next((i for i, (s, e) in enumerate(system)
+                  if s <= onset + TOL and e > onset + TOL), None)
+        if k is None:
+            return out
+        state = ("speaking" if onset - system[k][0] >= cfg.speaking_seconds - TOL
+                 else "just_started")
+    else:                # the speech at the onset can have ended just before it
+        k = max((i for i, (s, _e) in enumerate(system) if s <= onset + TOL), default=None)
+    out["state"] = state
+    if state not in STATES or k is None:
         return out
-    out["state"] = ("speaking" if onset - system[k][0] >= cfg.speaking_seconds - TOL
-                    else "just_started")
     if onset + cfg.stop_window + cfg.stop_silence > duration + TOL:
         out["outcome"] = "undetermined"
         return out
@@ -239,6 +254,40 @@ def _path(trial: Dict[str, Any], table_dir: str, recordings: Optional[str]) -> O
     return next((p for p in names if os.path.isfile(p)), None)
 
 
+def system_activity(x: np.ndarray, sr: int, onset: float, measure_config: Any = None,
+                    cfg: ContrastConfig = DEFAULT_CONTRAST
+                    ) -> Tuple[str, List[Tuple[float, float]]]:
+    """``(state at the onset, speech segments)`` of the system's channel.
+
+    The detector sets its threshold from the level of the speech it is given.
+    Here that is the speech before the onset: with the whole recording, a loud
+    answer afterwards would raise the threshold above a quieter speech before
+    it, and the trial would be lost because of the answer. The same threshold
+    is then used for the rest of the recording."""
+    from fdbja import measurement as ms
+    from fdbja.data.event_boundaries import voice_activity_levels
+    from fdbja.data.system_activity import speech_segments
+
+    mc = ms.as_config(measure_config)
+    dt = mc.vad.frame
+    k = int(round(onset * sr))
+    if len(x) <= k:
+        return "not_recorded", []
+    va, _db, threshold = voice_activity_levels(x[:k], sr, mc.vad, mc.min_level_db)
+    before = speech_segments(va, dt, mc.merge_gap)
+    if before and onset - before[-1][1] <= ONSET_TOLERANCE + TOL:
+        state = ("speaking" if onset - before[-1][0] >= cfg.speaking_seconds - TOL
+                 else "just_started")
+    else:
+        state = "not_speaking"
+    if not before:                       # nothing to set a threshold from; shown only
+        va, _db, _t = voice_activity_levels(x, sr, mc.vad, mc.min_level_db)
+    else:
+        va, _db, _t = voice_activity_levels(
+            x, sr, replace(mc.vad, mode="fixed", fixed_db=threshold))
+    return state, speech_segments(va, dt, mc.merge_gap)
+
+
 def score_trials(trials: Sequence[Dict[str, Any]], table_dir: str = ".",
                  recordings: Optional[str] = None, measure_config: Any = None,
                  cfg: ContrastConfig = DEFAULT_CONTRAST, user_channel: int = 0
@@ -260,9 +309,10 @@ def score_trials(trials: Sequence[Dict[str, Any]], table_dir: str = ".",
             continue
         va_u, va_s, dt, name, _ch, quality = ms._load(path, None, None, user_channel, None, mc)
         user = speech_segments(va_u, dt, mc.merge_gap)
-        system = speech_segments(va_s, dt, mc.merge_gap)
+        x, sr = ms._read(path)
+        state, system = system_activity(x[:, 1 - user_channel], sr, tr["onset"], mc, cfg)
         duration = max(len(va_u), len(va_s)) * dt
-        j = judge_trial(system, duration, tr["onset"], tr["sound_end"], cfg)
+        j = judge_trial(system, duration, tr["onset"], tr["sound_end"], cfg, state)
         stops = [t for t in _client_stops(path) if tr["onset"] - 0.1 <= t
                  and j["stop_delay"] is not None and t <= tr["onset"] + j["stop_delay"] + 0.1]
         rows.append({**tr, **j, "path": path, "client_stop": bool(stops), "duration": duration,
@@ -418,7 +468,7 @@ def summarise(rows: Sequence[Dict[str, Any]], cfg: ContrastConfig = DEFAULT_CONT
             alt = ContrastConfig(cfg.speaking_seconds, window, silence, cfg.response_window)
             again = [r if r["state"] == "missing" else
                      {**r, **judge_trial(r["system_speech"], r["duration"], r["onset"],
-                                         r["sound_end"], alt)} for r in mine]
+                                         r["sound_end"], alt, r["state"])} for r in mine]
             g = summarise_group(again, conditions, "speaking", level)
             sensitivity.append({
                 "stop_window": window, "stop_silence": silence,
