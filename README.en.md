@@ -280,9 +280,36 @@ that a changed detector setting still finds the events.
 - With the default settings no event is missed or added, and latencies come out about 0.02 s short on average: a frame
   (0.02 s) that holds any voice counts as voice, so a silence between abrupt edges is measured one frame short.
 - This shows correctness on a synthetic signal with clear edges. **It does not show the error on real speech**, which
-  begins and ends softly, or in a reverberant room.
+  begins and ends softly, or in a reverberant room. See the next section.
 - Settings that redefine the events (`turn_min_seconds`, ...) are refused, because the schedule is written for the
   default definitions.
+
+#### Error on real speech
+
+On 58 dialogues of the Corpus of Spontaneous Japanese (CSJ; two channels, one speaker each), what `measure` detects with
+the default settings was compared with the times of the hand-made transcription. Silences of at most 0.3 s were bridged in
+the human times too, and turn ends and latencies were derived from them with the same definitions. The difference is
+`measure` minus human.
+
+| Compared | Number | Median difference | 5th to 95th percentile | Within 0.2 s |
+|---|---|---|---|---|
+| Onset | 23,840 | +0.03 s | 0.00 to +0.23 s | 91 % |
+| Offset | 23,840 | −0.06 s | −0.54 to 0.00 s | 78 % |
+| Response latency | 1,583 | +0.12 s | +0.02 to +0.60 s | 67 % |
+
+- **Latencies come out longer than those derived from the human times**, because offsets are detected early and onsets
+  late. Do not compare absolute latencies directly with published values that come from manual annotation.
+- `measure` found 1.39 times as many turn ends. Of the turn ends from the human times, 77 % had a detected one within
+  0.5 s, and 82 % of those had the same outcome (response, early onset, no response). The latency row covers only the
+  pairs in which both have a response latency.
+- The median latency per speaker (89 cases with at least 10 latencies) correlated at 0.70 with the human one. The difference
+  varies between speakers, so it cannot be corrected by subtracting a constant.
+- No recording-quality warning was raised for any of the 58. **The absence of a warning does not mean the absence of this
+  error.**
+- When values measured with the same settings are compared, the common part of the error cancels. It can differ between
+  recordings made under different conditions or with different changes in loudness.
+- This is one corpus. Its transcription times were not made to measure the edges of the voice, so not all of the difference is
+  an error of `measure`.
 
 #### Supported recording conditions
 
