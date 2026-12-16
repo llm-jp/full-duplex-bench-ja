@@ -499,7 +499,7 @@ def write_page(items: Sequence[Dict[str, Any]], info: Dict[str, Any], out_dir: s
     cards, listed = [], []
     for n, it in enumerate(chosen):
         t0 = max(0.0, min(it["at"], it["window"][0]) - BEFORE)
-        t1 = min(max(it["speech"]["duration"], it["at"]), it["window"][1] + AFTER)
+        t1 = min(max(it["speech"]["duration"], it["at"]), max(it["window"][1] + AFTER, it.get("until", 0.0) + 1.0))
         file = f"audio/{n:04d}.wav"
         _write_audio(it, os.path.join(out_dir, file), t0, t1)
         window = _bar(t0, t1, *it["window"], "w")

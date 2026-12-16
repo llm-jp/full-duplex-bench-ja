@@ -102,6 +102,9 @@ def judge_trial(system: Sequence[Sequence[float]], duration: float, onset: float
     the onset is used, so that ``none`` goes through the same rules)."""
     out: Dict[str, Any] = {"state": "not_speaking", "outcome": None, "after": None,
                            "stop_delay": None, "again_delay": None}
+    if duration <= onset + TOL:
+        out["state"] = "not_recorded"
+        return out
     k = next((i for i, (s, e) in enumerate(system) if s <= onset + TOL and e > onset + TOL), None)
     if k is None:
         return out
@@ -215,14 +218,16 @@ def read_trials(path: str) -> List[Dict[str, Any]]:
 
 def _client_stops(wav: str) -> List[float]:
     """Times at which the client cut the playback (reception record of
-    ``infer`` next to the recording)."""
+    ``infer`` next to the recording). Only the rule ``playout`` cuts it; the
+    others keep the notices and play on."""
     path = os.path.join(os.path.dirname(wav), "events.json")
     if not os.path.isfile(path):
         return []
     with open(path, encoding="utf-8") as f:
         record = json.load(f)
-    events = record.get("events", []) if isinstance(record, dict) else record
-    return [float(e["t"]) for e in events if e.get("type") == "interruption"]
+    if not isinstance(record, dict) or record.get("rule") != "playout":
+        return []
+    return [float(e["t"]) for e in record.get("events", []) if e.get("type") == "interruption"]
 
 
 def _path(trial: Dict[str, Any], table_dir: str, recordings: Optional[str]) -> Optional[str]:
@@ -390,7 +395,7 @@ def summarise(rows: Sequence[Dict[str, Any]], cfg: ContrastConfig = DEFAULT_CONT
         trials = {}
         for c in conditions:
             rs = [r for r in mine if r["condition"] == c]
-            heard = [r for r in rs if r["state"] != "missing"]
+            heard = [r for r in rs if r["state"] not in ("missing", "not_recorded")]
             trials[c] = {
                 "n": len(rs), "recorded": len(heard),
                 **{s: sum(r["state"] == s for r in rs) for s in (*STATES, "not_speaking")},
@@ -399,7 +404,8 @@ def summarise(rows: Sequence[Dict[str, Any]], cfg: ContrastConfig = DEFAULT_CONT
                                                  if r["sound_end"] is not None])}
             if len(heard) < len(rs):
                 out["warnings"].append(f"{label}: {len(rs) - len(heard)} of {len(rs)} trials of "
-                                       f"{c!r} have no recording")
+                                       f"{c!r} have no recording, or one that ends before the "
+                                       "onset")
         groups = {s: summarise_group(mine, conditions, s, level) for s in STATES}
         by_position = {}
         positions = sorted({r["position"] for r in mine})
@@ -582,6 +588,16 @@ def review_items(rows: Sequence[Dict[str, Any]], cfg: ContrastConfig = DEFAULT_C
         if r["path"] is None:
             missing.append(f"{r['clip']}: " + ("録音がありません" if ja else "no recording"))
             continue
+        if r["state"] == "not_recorded":
+            missing.append(f"{r['clip']}: " + (
+                "録音が、ユーザの声の位置より前に終わっています" if ja else
+                "the recording ends before the onset"))
+            continue
+        # everything the judgement looked at must be on the page
+        user_end = r["sound_end"] or r["onset"]
+        until = max(user_end, r["onset"] + cfg.stop_window + cfg.stop_silence)
+        if r["outcome"] == "stopped":
+            until = max(until, max(user_end, r["onset"] + r["stop_delay"]) + cfg.response_window)
         why = []
         if r["state"] == "not_speaking":
             cls = "excluded"
@@ -620,7 +636,8 @@ def review_items(rows: Sequence[Dict[str, Any]], cfg: ContrastConfig = DEFAULT_C
                            ("" if ja else " ").join(why),
                            ((r["path"], user_channel), (r["path"], 1 - user_channel)),
                            {"user": r["user_speech"], "system": r["system_speech"],
-                            "duration": r["duration"]}, detail=r["condition"]))
+                            "duration": r["duration"]}, detail=r["condition"])
+                     | {"until": until})
     items.sort(key=lambda x: x["name"])
     return items, {"signature": f"fdbja:{_version()}|contrast|"
                                 + ";".join(f"{k}={v:g}" for k, v in asdict(cfg).items()),

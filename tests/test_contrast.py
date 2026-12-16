@@ -8,6 +8,7 @@ import pytest
 import soundfile as sf
 
 from fdbja import contrast as ct
+from fdbja import event_review as er
 from fdbja.cli import main
 from fdbja.selfcheck import _voice
 
@@ -31,6 +32,17 @@ def test_state_at_the_onset():
     assert _judge([(7, 9)])["state"] == "not_speaking"
     assert _judge([(5.5, 9)])["state"] == "just_started"
     assert _judge([(5.0, 9)])["state"] == "speaking"
+
+
+def test_a_recording_that_ends_before_the_onset_is_not_silence():
+    assert _judge([(1, 5)], duration=5.0)["state"] == "not_recorded"
+    rows = [_row(0, "none", "continued"), _row(0, "backchannel", "continued"),
+            {**_row(1, "none", None, state="not_recorded"), "duration": 5.0},
+            _row(1, "backchannel", "continued")]
+    s = ct.summarise(rows)
+    t = s["materials"]["unspecified"]["trials"]["none"]
+    assert (t["n"], t["recorded"], t["not_speaking"], t["speaking_rate"]) == (2, 1, 0, 1)
+    assert any("ends before the onset" in w for w in s["warnings"])
 
 
 def test_stop_and_what_follows():
@@ -269,13 +281,18 @@ def test_client_stops_are_counted(tmp_path):
     trials = ct.read_trials(table)
     clip = next(t["clip"] for t in trials if t["condition"] == "interruption")
     (tmp_path / "sys" / clip / "events.json").write_text(json.dumps(
-        {"events": [{"t": 6.35, "type": "interruption"}, {"t": 12.0, "type": "interruption"}]}),
+        {"rule": "playout", "events": [{"t": 6.35, "type": "interruption"}, {"t": 12.0, "type": "interruption"}]}),
         encoding="utf-8")
     rows, _ = ct.score_trials(trials, recordings=str(tmp_path / "sys"))
     s = ct.summarise(rows)
     g = s["materials"]["processed"]["groups"]["speaking"]["conditions"]
     assert g["interruption"]["stopped_by_client"] == 1 and g["none"]["stopped_by_client"] == 0
     assert any("the client cut the playback" in w for w in s["warnings"])
+    # a timeline that ignores the notices did not cut anything
+    (tmp_path / "sys" / clip / "events.json").write_text(json.dumps(
+        {"rule": "arrival", "events": [{"t": 6.35, "type": "interruption"}]}), encoding="utf-8")
+    rows, _ = ct.score_trials(trials, recordings=str(tmp_path / "sys"))
+    assert not any(r["client_stop"] for r in rows)
 
 
 # --- stimuli and the command ---------------------------------------------------
@@ -318,6 +335,21 @@ def test_bad_tables_are_refused(tmp_path, change, message):
         w.writerows(rows)
     with pytest.raises(ValueError, match=message):
         ct.read_trials(table)
+
+
+def test_the_page_holds_everything_the_judgement_looked_at(tmp_path):
+    # the answer to a 10 s interruption comes 10.5 s after the onset
+    table = ct.make_stimuli(_plan(tmp_path, 1, {"interruption": 10.0}), str(tmp_path / "st"))
+    _record(tmp_path / "st", lambda c, t, e, rng: [(2.6, t + 0.4), (e + 0.5, e + 3)],
+            tmp_path / "sys")
+    rows, _ = ct.score_trials(ct.read_trials(table), recordings=str(tmp_path / "sys"))
+    assert rows[0]["after"] == "spoke_after"
+    items, info = ct.review_items(rows)
+    er.write_page(items, info, str(tmp_path / "page"))
+    x, sr = sf.read(tmp_path / "page" / "audio" / "0000.wav")
+    start = json.loads((tmp_path / "page" / "events.json").read_text(encoding="utf-8"))[
+        "events"][0]["audio_start"]
+    assert start + len(x) / sr >= 18.0
 
 
 def test_swapped_channels_are_noticed(tmp_path):
