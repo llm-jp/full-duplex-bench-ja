@@ -317,13 +317,13 @@ function range(a, b, step) { const o = []; for (let v = a; v <= b + 1e-9; v += s
 // ---- human validation ---------------------------------------------------------
 function renderHuman(h, label, shortL) {
   const p = h.panel;
-  setText("panel-line", `クラウドソーシングで ${p.submitted} 人が、同じ事象に対する 2 システムの応答を聞き比べて` +
-    `自然な方を選びました(${p.design}、${p.systems} システム、品質確認を通った ${p.analyzed} 人で解析)。`);
+  setText("panel-line", `クラウドソーシングで ${p.submitted} 件の回答を集め、同じ事象に対する 2 システムの応答を聞き比べて` +
+    `自然な方を選んでもらいました(${p.design}、${p.systems} システム、品質確認を通った ${p.analyzed} 件を解析。同じ人が複数回答えた場合を含みます)。`);
   const stats = document.getElementById("panel-stats");
   stats.innerHTML = [
     [p.agreement_one_vs_rest.toFixed(2), "人どうしの一致", "1 票と残りの多数派"],
     [p.fleiss_kappa.toFixed(2), "Fleiss κ", "評価者間の一致"],
-    [`${p.analyzed}<small> / ${p.submitted} 人</small>`, "主解析の人数", "品質確認を通過"],
+    [`${p.analyzed}<small> / ${p.submitted} 件</small>`, "主解析の回答数", "品質確認を通過"],
   ].map(([v, a, b]) => `<div class="stat"><div class="stat-v">${v}</div>` +
     `<div class="stat-a">${a}</div><div class="stat-b">${b}</div></div>`).join("");
 

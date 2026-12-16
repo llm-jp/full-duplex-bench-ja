@@ -2,8 +2,17 @@
 
 Turn-taking evaluation toolkit for **Japanese full-duplex spoken dialogue models**.
 It brings the evaluation design of [Full-Duplex-Bench](https://github.com/DanielLin94144/Full-Duplex-Bench)
-(Lin et al., 2025, [arXiv:2503.04721](https://arxiv.org/abs/2503.04721)) to Japanese and **needs no manual annotation**: one speaker's (A's)
-audio from a real dialogue corpus (LLM-jp-Zoom1) is played to the model, and the events (turn ends and mid-turn
+(Lin et al., 2025, [arXiv:2503.04721](https://arxiv.org/abs/2503.04721)) to Japanese, and **its metric was revised with
+human judgements (human in the loop)**: a first listening test showed that the original pause metric pointed the opposite
+way to the listeners' choices, so the metric was redesigned and then confirmed in a second listening test. Building the clips and
+scoring are automatic; using the toolkit needs no manual annotation.
+
+![How the benchmark was built: events are extracted automatically from human dialogues and responses are scored automatically; the pause metric was redesigned after a first listening test and confirmed in a second one](https://raw.githubusercontent.com/llm-jp/full-duplex-bench-ja/main/docs/assets/pipeline.en.svg)
+
+The metric confirmed and adopted this way is the one for Pause Handling. Smooth Turn-Taking uses TOR, following
+Full-Duplex-Bench. The clips were not checked one by one by people.
+
+One speaker's (A's) audio from a real dialogue corpus (LLM-jp-Zoom1) is played to the model, and the events (turn ends and mid-turn
 pauses) are taken automatically from the turn changes and pauses in the recordings. Smooth Turn-Taking measures
 whether the model takes the turn where the human interlocutor (speaker B) did. Pause Handling is scored with a
 metric that agreed with listeners' judgements in a listening test (whether the model reacted to the pause, and
